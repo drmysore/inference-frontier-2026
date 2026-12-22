@@ -1,33 +1,70 @@
 """Reproducible CPU benchmark suite for inference-frontier-2026.
 
-Runs all 4 post-mid-2026 inference benchmarks and writes measured results to RESULTS.md.
+Runs all post-mid-2026 inference benchmarks (including Proposals 1-5: packed NVFP4
+GEMV, DFlash2 online alignment, paged block-table P/D serving, FP8 vs MLA KV
+compression, and optional external JSONL/CSV trace replay) and writes measured
+results to RESULTS.md.
 """
 
 from __future__ import annotations
 
+import argparse
 from pathlib import Path
 import platform
 import torch
+import torch.nn.functional as F
 
 from inference_frontier import (
     MLAAttention,
     TierConfig,
+    benchmark_kv_compression,
     compare_fp4_formats,
+    dequantize_nvfp4,
     eval_eviction_recall,
     exact_speculative_verify,
     generate_agent_workload,
     generate_uniform_moe_trace,
     generate_zipf_moe_trace,
+    load_moe_trace,
+    load_serving_trace,
+    nvfp4_gemv,
+    pack_nvfp4_linear_weight,
+    quantize_nvfp4,
+    simulate_dflash2_online_alignment,
     simulate_dflash_vs_eagle,
     simulate_moe_tiering,
+    simulate_paged_disagg_serving,
     simulate_serving,
 )
 
 
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Run inference-frontier-2026 CPU benchmark suite.")
+    parser.add_argument(
+        "--trace",
+        type=str,
+        default=None,
+        help="Optional JSONL/CSV prompt-serving trace path for P/D scheduler replay.",
+    )
+    parser.add_argument(
+        "--moe-trace",
+        type=str,
+        default=None,
+        help="Optional JSONL/CSV MoE expert trace path for 3-tier offloading replay.",
+    )
+    parser.add_argument(
+        "--no-write",
+        action="store_true",
+        help="Print benchmark report without overwriting RESULTS.md.",
+    )
+    return parser.parse_args()
+
+
 def main() -> None:
+    args = parse_args()
     torch.set_num_threads(1)
 
-    # 1. FP4 Microscaling Quantization (NVFP4 vs MXFP4 vs MixFP4)
+    # 1. FP4 Microscaling Quantization (NVFP4 vs MXFP4 vs MixFP4) + Packed Nibble GEMV
     gen = torch.Generator().manual_seed(123)
     x_gauss = torch.randn((256, 128), generator=gen)
     spike_mask = torch.rand((256, 128), generator=gen) < 0.02
@@ -36,7 +73,18 @@ def main() -> None:
     fp4_heavy = compare_fp4_formats(x_heavy)
     fp4_unif = compare_fp4_formats(x_unif)
 
-    # 2. DFlash Block-Diffusion Speculative Decoding
+    # Proposal 1: Packed 4-bit E2M1 GEMV parity & memory footprint
+    w_lin = torch.randn((512, 1024), generator=gen)
+    x_vec = torch.randn((1024,), generator=gen)
+    w_packed = pack_nvfp4_linear_weight(w_lin, block_size=16)
+    y_packed = nvfp4_gemv(x_vec, w_packed)
+    y_eager = F.linear(x_vec, dequantize_nvfp4(quantize_nvfp4(w_lin, block_size=16)))
+    packed_rel_l2 = float(
+        torch.linalg.vector_norm(y_packed - y_eager).item()
+        / max(torch.linalg.vector_norm(y_eager).item(), 1e-12)
+    )
+
+    # 2. DFlash Block-Diffusion Speculative Decoding + DFlash2 Online Alignment (Proposal 4)
     dflash = simulate_dflash_vs_eagle(
         block_size=8,
         accept_rate_dflash=0.78,
@@ -55,29 +103,50 @@ def main() -> None:
         counts[int(res.tokens[0].item())] += 1.0
     tv_dist = float(0.5 * (counts / n_trials - p[0]).abs().sum().item())
 
-    # 3. Hierarchical GPU -> RAM -> NVMe MoE Expert Offloading
+    drift_profiles = [
+        [0.84, 0.80, 0.76, 0.72, 0.68, 0.64, 0.60, 0.56],  # In-domain
+        [0.54, 0.48, 0.43, 0.39, 0.35, 0.31, 0.28, 0.25],  # Shifted domain A (math/code)
+        [0.50, 0.45, 0.40, 0.36, 0.32, 0.29, 0.26, 0.22],  # Shifted domain B (tool JSON)
+    ]
+    dflash2 = simulate_dflash2_online_alignment(drift_profiles, steps_per_domain=100, seed=7)
+
+    # 3. Hierarchical GPU -> RAM -> NVMe MoE Expert Offloading (with optional external trace)
     cfg = TierConfig()
-    z_trace = generate_zipf_moe_trace(num_tokens=400, num_experts=384, active_k=6, alpha=1.25, seed=0)
+    z_trace = (
+        load_moe_trace(args.moe_trace)
+        if args.moe_trace
+        else generate_zipf_moe_trace(num_tokens=400, num_experts=384, active_k=6, alpha=1.25, seed=0)
+    )
     u_trace = generate_uniform_moe_trace(num_tokens=400, num_experts=384, active_k=6, seed=0)
     m_lru = simulate_moe_tiering(z_trace, cfg, policy="lru")
     m_lfu = simulate_moe_tiering(z_trace, cfg, policy="lfu")
     m_pf = simulate_moe_tiering(z_trace, cfg, policy="frequency_prefetch")
     m_unif = simulate_moe_tiering(u_trace, cfg, policy="lru")
 
-    # 4. Disaggregated P/D Serving + Radix Prefix Cache + KV-Aware Routing
-    reqs = generate_agent_workload(
-        num_requests=64,
-        num_sessions=8,
-        arrival_rate_rps=16.0,
-        base_prompt_tokens=1536,
-        turn_growth_tokens=192,
-        output_tokens=64,
-        seed=0,
+    # 4. Disaggregated P/D Serving + Radix Prefix Cache + KV-Aware Routing (with optional trace)
+    reqs = (
+        load_serving_trace(args.trace)
+        if args.trace
+        else generate_agent_workload(
+            num_requests=64,
+            num_sessions=8,
+            arrival_rate_rps=16.0,
+            base_prompt_tokens=1536,
+            turn_growth_tokens=192,
+            output_tokens=64,
+            seed=0,
+        )
     )
     s_colo = simulate_serving(reqs, mode="colocated_rr", num_prefill_workers=2, num_decode_workers=2)
     s_disagg = simulate_serving(reqs, mode="disagg_kv_aware", num_prefill_workers=2, num_decode_workers=2)
 
-    # 5. MLA Matrix Absorption & Streaming KV Eviction
+    # Proposal 2: Paged Block-Table Disaggregated Serving across GQA vs MLA & FP16 vs FP8
+    paged_rows = [
+        simulate_paged_disagg_serving(reqs, kv_format=fmt, page_size=64, hbm_budget_mb=128.0)
+        for fmt in ("gqa_fp16", "gqa_fp8", "mla_fp16", "mla_fp8")
+    ]
+
+    # 5. MLA Matrix Absorption, Streaming KV Eviction & FP8 vs MLA Compression (Proposal 5)
     torch.manual_seed(0)
     mla = MLAAttention(d_model=128, n_heads=8, kv_lora_rank=32, qk_nope_head_dim=16, qk_rope_head_dim=8, v_head_dim=16)
     x_mla = torch.randn((2, 19, 128))
@@ -85,12 +154,27 @@ def main() -> None:
         mla_diff = float((mla.forward_decompressed(x_mla) - mla.forward_absorbed(x_mla)).abs().max().item())
     mla_bytes = mla.kv_cache_bytes(seq_len=4096, n_layers=32, dtype_bytes=2)
     evict_res = eval_eviction_recall(seq_len=128, budget=32, needle_pos=24, seed=0)
+    kv_comp_rows = benchmark_kv_compression(context_lengths=(8192, 32768, 131072), seed=0)
+
+    paged_table_lines = "\n".join(
+        f"| `{r.kv_format.upper()}` | {r.bytes_per_token} | {r.prefix_hit_rate*100:.1f}% | "
+        f"{r.mean_block_utilization*100:.1f}% | {r.mean_internal_fragmentation*100:.2f}% | "
+        f"{r.total_evictions} | {r.mean_kv_transfer_ms:.3f} | {r.ttft_p99_ms:.2f} |"
+        for r in paged_rows
+    )
+
+    kv_comp_lines = "\n".join(
+        f"| **{r['scheme']}** | {r['bytes_per_token_layer']} | {r['kv_mb_8192']:.1f} | "
+        f"{r['kv_mb_32768']:.1f} | {r['kv_mb_131072']:.1f} | {r['cosine_similarity']:.5f} | "
+        f"{r['max_logit_error']:.4f} | {r['rdma_ms_131072']:.2f} |"
+        for r in kv_comp_rows
+    )
 
     md = f"""# Reproducible CPU Benchmark Results
 
 Generated by `PYTHONPATH=src python -m benchmarks.run_all` on `{platform.machine()}` (`Python {platform.python_version()}`, `PyTorch {torch.__version__}`, CPU-only, 1 thread).
 
-## 1. Blackwell Microscaling Quantization (`NVFP4` vs. `MXFP4` vs. `MixFP4`)
+## 1. Blackwell Microscaling Quantization (`NVFP4` vs. `MXFP4` vs. `MixFP4`) & Packed GEMV
 
 | Format | Bits/Elem | Heavy-Tailed Outlier SQNR (dB) | Uniform `[-7, 7]` SQNR (dB) | Heavy-Tailed Rel L2 |
 |---|---:|---:|---:|---:|
@@ -98,7 +182,9 @@ Generated by `PYTHONPATH=src python -m benchmarks.run_all` on `{platform.machine
 | **NVFP4** (`E2M1`, block=16, `E4M3` + `FP32`) | 4.5000 | **{fp4_heavy['nvfp4']['sqnr_db']:.2f}** | {fp4_unif['nvfp4']['sqnr_db']:.2f} | {fp4_heavy['nvfp4']['rel_l2_error']:.4f} |
 | **MixFP4** (adaptive `E2M1`/`INT4`, block=16) | 4.5625 | **{fp4_heavy['mixfp4']['sqnr_db']:.2f}** | **{fp4_unif['mixfp4']['sqnr_db']:.2f}** | **{fp4_heavy['mixfp4']['rel_l2_error']:.4f}** |
 
-## 2. DFlash Block-Diffusion Speculative Decoding (`arXiv:2602.06036`, `z-lab/dflash`)
+*(Packed `512×1024` NVFP4 nibble-packed GEMV vs. eager `dequantize_nvfp4`: rel L2 error = **`{packed_rel_l2:.2e}`**, exact hardware storage = **`{w_packed.actual_bits_per_element:.4f}` bits/elem** (`{w_packed.hardware_storage_bytes/1024:.1f} KB` vs. `1024.0 KB` FP16).)*
+
+## 2. DFlash Block-Diffusion Speculative Decoding & DFlash2 Online Alignment (`arXiv:2602.06036`)
 
 | Method (`B=8`, `draft_cost=0.04`) | Expected Accept Length $\\tau$ | Cycle Cost | Speedup vs. AR |
 |---|---:|---:|---:|
@@ -107,9 +193,18 @@ Generated by `PYTHONPATH=src python -m benchmarks.run_all` on `{platform.machine
 
 *(Measured DFlash/EAGLE speedup ratio: **{dflash['dflash_vs_eagle_ratio']:.2f}×**; lossless rejection-sampling Monte Carlo TV distance over 20k skewed trials: **`{tv_dist:.5f}`**.)*
 
+### DFlash2 Online Alignment under Domain Drift (3 Domains × 100 Steps, Decaying $\\alpha[0..7]$)
+
+| Strategy | Effective $\\tau$ | Amortized Cycle Cost | Effective Speedup | Online Refreshes |
+|---|---:|---:|---:|---:|
+| **DFlash2 Online-Aligned** | **{dflash2.aligned_mean_tau:.2f}** | {dflash2.aligned_amortized_cost:.4f} | **{dflash2.aligned_speedup:.2f}×** | {dflash2.num_online_refreshes} |
+| Static DFlash (`B=8`) | {dflash2.static_mean_tau:.2f} | {dflash2.static_amortized_cost:.4f} | {dflash2.static_speedup:.2f}× | 0 |
+
+*(Online alignment gain under domain drift: **`{dflash2.alignment_gain_ratio:.2f}×`**.)*
+
 ## 3. Hierarchical `GPU → RAM → NVMe` MoE Expert Offloading (`colibri` / `Strata` style)
 
-Configuration: 384 experts, top-6 active/token, 48 MB/expert, 32 GPU slots, 128 RAM slots, 400 tokens.
+Configuration: 384 experts, top-6 active/token, 48 MB/expert, 32 GPU slots, 128 RAM slots, {len(z_trace)} tokens.
 
 | Workload / Policy | GPU Hit Rate | Fast-Tier (GPU+RAM) | NVMe Miss Rate | Mean Step Latency (ms) | Effective tok/s |
 |---|---:|---:|---:|---:|---:|
@@ -118,27 +213,42 @@ Configuration: 384 experts, top-6 active/token, 48 MB/expert, 32 GPU slots, 128 
 | Zipf (`α=1.25`) · LRU | {m_lru.gpu_hit_rate*100:.1f}% | {m_lru.fast_tier_hit_rate*100:.1f}% | {m_lru.nvme_miss_rate*100:.1f}% | {m_lru.mean_step_latency_ms:.2f} | {m_lru.tokens_per_sec:.2f} |
 | Uniform Random · LRU | {m_unif.gpu_hit_rate*100:.1f}% | {m_unif.fast_tier_hit_rate*100:.1f}% | {m_unif.nvme_miss_rate*100:.1f}% | {m_unif.mean_step_latency_ms:.2f} | {m_unif.tokens_per_sec:.2f} |
 
-## 4. Disaggregated P/D + Radix Prefix Cache + KV-Aware Routing (`2P + 2D` vs. `4` Colocated)
+## 4. Disaggregated P/D + Radix Prefix Cache + Paged Block-Table (`2P + 2D` vs. `4` Colocated)
 
-Workload: 64 multi-turn agent requests across 8 sessions (16 rps, 1536 base prompt + 192 growth/turn, 64 output tokens).
+Workload: {len(reqs)} multi-turn agent requests (synthetic default or `--trace` replay).
 
 | Mode | Prefix Hit Rate | TTFT p50 (ms) | TTFT p99 (ms) | TPOT p99 (ms) | Throughput (tok/s) | Mean KV Xfer (ms) |
 |---|---:|---:|---:|---:|---:|---:|
 | **Disagg KV-Aware (`2P+2D`)** | **{s_disagg.prefix_hit_rate*100:.1f}%** | **{s_disagg.ttft_p50_ms:.2f}** | **{s_disagg.ttft_p99_ms:.2f}** | **{s_disagg.tpot_p99_ms:.2f}** | **{s_disagg.throughput_tok_s:.1f}** | {s_disagg.mean_kv_transfer_ms:.2f} |
 | Colocated Round-Robin (`4`) | {s_colo.prefix_hit_rate*100:.1f}% | {s_colo.ttft_p50_ms:.2f} | {s_colo.ttft_p99_ms:.2f} | {s_colo.tpot_p99_ms:.2f} | {s_colo.throughput_tok_s:.1f} | {s_colo.mean_kv_transfer_ms:.2f} |
 
-## 5. Multi-head Latent Attention (`MLA`) & Streaming KV Eviction (`H2O` / Attention Sinks)
+### Paged Block-Table Disaggregated Serving (`page_size=64`, `128 MB` HBM Budget / Worker)
+
+| KV Format | Bytes/Tok | Prefix Hit | Block Util | Internal Frag | Evictions | Mean KV Xfer (ms) | TTFT p99 (ms) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+{paged_table_lines}
+
+## 5. Multi-head Latent Attention (`MLA`), FP8 KV Compression & Streaming Eviction
 
 - **MLA (`kv_lora_rank=32`, `qk_rope=8`, 8 heads, 32 layers, seq=4096, fp16):** `{mla_bytes['mha_bytes']/1e6:.1f} MB` (MHA) → **`{mla_bytes['mla_bytes']/1e6:.1f} MB`** (MLA), **`{mla_bytes['compression_ratio']:.1f}×`** compression (`{mla_bytes['savings_pct']:.1f}%` saved); absorbed vs. decompressed max abs diff **`{mla_diff:.2e}`**.
 
-| Eviction Policy (`seq=128`, `budget=32`, `needle=24`) | Needle Retained | Output Cosine Sim | Needle Cosine Sim | L2 Error |
+### KV-Cache Compression: `GQA-FP16` vs. `GQA-FP8` vs. `MLA-FP16` vs. `MLA-FP8` (32 Layers, 50 GB/s RDMA)
+
+| Scheme | Bytes/Tok/Layer | 8K KV (MB) | 32K KV (MB) | 128K KV (MB) | Attn Cosine Sim | Max Logit Err | 128K RDMA Xfer (ms) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+{kv_comp_lines}
+
+### Streaming KV Eviction (`seq=128`, `budget=32`, `needle=24`)
+
+| Eviction Policy | Needle Retained | Output Cosine Sim | Needle Cosine Sim | L2 Error |
 |---|---|---:|---:|---:|
 | **Sink + Heavy-Hitter (`sink_h2o`)** | **Yes** | **{evict_res['sink_h2o']['cosine_similarity']:.4f}** | **{evict_res['sink_h2o']['needle_cosine_similarity']:.4f}** | **{evict_res['sink_h2o']['l2_error']:.4f}** |
 | Sink + Recent (`sink_recent`) | No | {evict_res['sink_recent']['cosine_similarity']:.4f} | {evict_res['sink_recent']['needle_cosine_similarity']:.4f} | {evict_res['sink_recent']['l2_error']:.4f} |
 | FIFO (`fifo`) | No | {evict_res['fifo']['cosine_similarity']:.4f} | {evict_res['fifo']['needle_cosine_similarity']:.4f} | {evict_res['fifo']['l2_error']:.4f} |
 """
-    out = Path(__file__).resolve().parent.parent / "RESULTS.md"
-    out.write_text(md, encoding="utf-8")
+    if not args.no_write:
+        out = Path(__file__).resolve().parent.parent / "RESULTS.md"
+        out.write_text(md, encoding="utf-8")
     print(md)
 
 

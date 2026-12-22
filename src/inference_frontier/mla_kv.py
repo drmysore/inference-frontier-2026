@@ -228,3 +228,155 @@ class MLAAttention(nn.Module):
             "compression_ratio": compression_ratio,
             "savings_pct": (1.0 - 1.0 / compression_ratio) * 100.0,
         }
+
+
+def quantize_kv_fp8(
+    x: torch.Tensor,
+    fmt: str = "e4m3",
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Per-token (last-dim) FP8 E4M3 or E5M2 KV-cache quantization.
+
+    Returns ``(q_vals, scale)`` where ``q_vals`` holds exact representable FP8
+    magnitudes scaled back to float32 (emulating 1-byte FP8 storage on CPU) and
+    ``scale`` is the per-vector FP32 scale factor.
+    """
+    from inference_frontier.nvfp4 import FP8_E4M3_MAX, quantize_fp8_e4m3
+
+    if fmt not in ("e4m3", "e5m2"):
+        raise ValueError(f"Unsupported FP8 format {fmt!r}; expected 'e4m3' or 'e5m2'")
+    xf = x.to(dtype=torch.float32)
+    amax = xf.abs().amax(dim=-1, keepdim=True)
+    if fmt == "e4m3":
+        scale = (amax / FP8_E4M3_MAX).clamp_min(1e-12)
+        q_norm = quantize_fp8_e4m3(xf / scale)
+        return q_norm, scale
+
+    # E5M2: 5 exponent bits (bias 15), 2 mantissa bits -> max finite = 57344.0
+    e5m2_max = 57344.0
+    scale = (amax / e5m2_max).clamp_min(1e-12)
+    norm = (xf / scale).clamp(-e5m2_max, e5m2_max)
+    sign = torch.sign(norm)
+    mag = norm.abs()
+    is_zero = mag < (2.0**-16)
+    exp = torch.floor(torch.log2(mag.clamp_min(2.0**-16))).clamp(-14.0, 15.0)
+    mant = torch.round((mag / torch.exp2(exp) - 1.0) * 4.0).clamp(0.0, 4.0)
+    q_mag = torch.where(is_zero, torch.zeros_like(mag), (1.0 + mant / 4.0) * torch.exp2(exp))
+    return sign * q_mag.clamp(max=e5m2_max), scale
+
+
+def dequantize_kv_fp8(q_norm: torch.Tensor, scale: torch.Tensor, dtype: torch.dtype = torch.float32) -> torch.Tensor:
+    """Dequantize per-token FP8 KV cache tensors back to ``dtype``."""
+    return (q_norm * scale).to(dtype=dtype)
+
+
+def benchmark_kv_compression(
+    context_lengths: tuple[int, ...] = (8192, 32768, 131072),
+    *,
+    n_layers: int = 32,
+    n_heads: int = 8,
+    n_kv_heads_gqa: int = 2,
+    kv_lora_rank: int = 32,
+    qk_nope_head_dim: int = 16,
+    qk_rope_head_dim: int = 8,
+    v_head_dim: int = 16,
+    rdma_bw_gbps: float = 50.0,
+    rdma_base_latency_ms: float = 0.15,
+    eval_seq_len: int = 64,
+    seed: int = 0,
+) -> list[dict[str, float | int | str]]:
+    """Apples-to-apples benchmark of GQA-FP16, GQA-FP8, MLA-FP16, and MLA-FP8.
+
+    Reports bytes/token/layer, total KV footprint across ``context_lengths``
+    (e.g. 8K–128K), attention output cosine similarity, max logit error, and
+    simulated RDMA P/D KV transfer latency at the longest context length.
+    """
+    gen = torch.Generator().manual_seed(seed)
+    torch.manual_seed(seed)
+    d_model = n_heads * v_head_dim
+    mla = MLAAttention(
+        d_model=d_model,
+        n_heads=n_heads,
+        kv_lora_rank=kv_lora_rank,
+        qk_nope_head_dim=qk_nope_head_dim,
+        qk_rope_head_dim=qk_rope_head_dim,
+        v_head_dim=v_head_dim,
+    )
+    x = torch.randn((1, eval_seq_len, d_model), generator=gen)
+
+    with torch.no_grad():
+        q_nope, q_rope = mla._project_q(x)
+        c_kv, k_r = mla.compress_kv(x)
+        # Full-precision reference outputs & logits
+        k_nope_fp = mla.w_uk(c_kv).view(1, eval_seq_len, n_heads, qk_nope_head_dim).transpose(1, 2)
+        v_fp = mla.w_uv(c_kv).view(1, eval_seq_len, n_heads, v_head_dim).transpose(1, 2)
+        k_rope_fp = k_r.unsqueeze(1).expand(1, n_heads, eval_seq_len, qk_rope_head_dim)
+        q_cat = torch.cat((q_nope, q_rope), dim=-1)
+        k_cat = torch.cat((k_nope_fp, k_rope_fp), dim=-1)
+        mask = mla._causal_mask(eval_seq_len, x.device)
+        ref_scores = torch.matmul(q_cat, k_cat.transpose(-2, -1)) * mla.scale
+        ref_out = torch.matmul(F.softmax(ref_scores.masked_fill(mask, float("-inf")), dim=-1), v_fp)
+
+        # GQA-FP8 quantization fidelity (quantize K and V in FP8 E4M3)
+        k_q, k_s = quantize_kv_fp8(k_cat, fmt="e4m3")
+        v_q, v_s = quantize_kv_fp8(v_fp, fmt="e4m3")
+        k_fp8 = dequantize_kv_fp8(k_q, k_s)
+        v_fp8 = dequantize_kv_fp8(v_q, v_s)
+        gqa_fp8_scores = torch.matmul(q_cat, k_fp8.transpose(-2, -1)) * mla.scale
+        gqa_fp8_out = torch.matmul(F.softmax(gqa_fp8_scores.masked_fill(mask, float("-inf")), dim=-1), v_fp8)
+
+        # MLA-FP16 absorbed fidelity
+        w_uk = mla.w_uk.weight.view(n_heads, qk_nope_head_dim, kv_lora_rank)
+        w_uv = mla.w_uv.weight.view(n_heads, v_head_dim, kv_lora_rank)
+        q_abs = torch.einsum("bhtd,hdr->bhtr", q_nope, w_uk)
+        mla16_scores = (
+            torch.einsum("bhtr,bsr->bhts", q_abs, c_kv.half().float())
+            + torch.einsum("bhtd,bsd->bhts", q_rope, k_r.half().float())
+        ) * mla.scale
+        mla16_latent = torch.einsum("bhts,bsr->bhtr", F.softmax(mla16_scores.masked_fill(mask, float("-inf")), dim=-1), c_kv.half().float())
+        mla16_out = torch.einsum("bhtr,hvr->bhtv", mla16_latent, w_uv)
+
+        # MLA-FP8 stacked compression fidelity (quantize c_kv & k_r in FP8 E4M3)
+        c_q, c_s = quantize_kv_fp8(c_kv, fmt="e4m3")
+        kr_q, kr_s = quantize_kv_fp8(k_r, fmt="e4m3")
+        c_fp8 = dequantize_kv_fp8(c_q, c_s)
+        kr_fp8 = dequantize_kv_fp8(kr_q, kr_s)
+        mla8_scores = (
+            torch.einsum("bhtr,bsr->bhts", q_abs, c_fp8)
+            + torch.einsum("bhtd,bsd->bhts", q_rope, kr_fp8)
+        ) * mla.scale
+        mla8_latent = torch.einsum("bhts,bsr->bhtr", F.softmax(mla8_scores.masked_fill(mask, float("-inf")), dim=-1), c_fp8)
+        mla8_out = torch.einsum("bhtr,hvr->bhtv", mla8_latent, w_uv)
+
+    def _fidelity(cand_scores: torch.Tensor, cand_out: torch.Tensor) -> tuple[float, float]:
+        valid = ~mask
+        max_logit_err = float((cand_scores - ref_scores)[..., valid].abs().max().item())
+        cos = float(F.cosine_similarity(cand_out.reshape(1, -1), ref_out.reshape(1, -1)).item())
+        return cos, max_logit_err
+
+    qk_dim = qk_nope_head_dim + qk_rope_head_dim
+    gqa_elems = n_kv_heads_gqa * (qk_dim + v_head_dim)
+    mla_elems = kv_lora_rank + qk_rope_head_dim
+
+    configs = [
+        ("GQA-FP16", gqa_elems * 2, 1.0, 0.0),
+        ("GQA-FP8", gqa_elems * 1, *_fidelity(gqa_fp8_scores, gqa_fp8_out)),
+        ("MLA-FP16", mla_elems * 2, *_fidelity(mla16_scores, mla16_out)),
+        ("MLA-FP8", mla_elems * 1, *_fidelity(mla8_scores, mla8_out)),
+    ]
+
+    rows: list[dict[str, float | int | str]] = []
+    for name, bpt_layer, cos_sim, max_err in configs:
+        row: dict[str, float | int | str] = {
+            "scheme": name,
+            "bytes_per_token_layer": bpt_layer,
+            "cosine_similarity": cos_sim,
+            "max_logit_error": max_err,
+        }
+        for ctx in context_lengths:
+            total_mb = (ctx * n_layers * bpt_layer) / 1_000_000.0
+            xfer_ms = rdma_base_latency_ms + total_mb / rdma_bw_gbps
+            row[f"kv_mb_{ctx}"] = total_mb
+            row[f"rdma_ms_{ctx}"] = xfer_ms
+        rows.append(row)
+    return rows
+

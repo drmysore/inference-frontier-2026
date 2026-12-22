@@ -391,3 +391,153 @@ def simulate_dflash_vs_eagle(
         "speedup_eagle": speedup_eagle,
         "dflash_vs_eagle_ratio": speedup_dflash / speedup_eagle,
     }
+
+
+def expected_accepted_length_vector(accept_rates: Sequence[float]) -> float:
+    """Exact expected accepted tokens per cycle for position-varying ``alpha[0..B-1]``.
+
+    With per-slot acceptance probabilities ``alpha_0, ..., alpha_{B-1}``, the expected
+    number of emitted tokens (accepted draft tokens + 1 correction/bonus token) is:
+        ``tau = 1 + sum_{k=0}^{B-1} prod_{j=0}^{k} alpha_j``.
+    """
+    tau = 1.0
+    prefix_prod = 1.0
+    for idx, rate in enumerate(accept_rates):
+        r = float(rate)
+        if not (0.0 <= r <= 1.0):
+            raise ValueError(f"accept_rates[{idx}] must be in [0, 1], got {r}")
+        prefix_prod *= r
+        tau += prefix_prod
+    return tau
+
+
+@dataclass(frozen=True)
+class DFlash2AlignmentResult:
+    """Comparison of static DFlash vs. DFlash2 online drafter alignment under drift."""
+
+    num_steps: int
+    static_mean_tau: float
+    static_amortized_cost: float
+    static_speedup: float
+    aligned_mean_tau: float
+    aligned_amortized_cost: float
+    aligned_speedup: float
+    alignment_gain_ratio: float
+    num_online_refreshes: int
+    final_block_size: int
+    final_gamma: float
+
+
+def simulate_dflash2_online_alignment(
+    domain_accept_profiles: Sequence[Sequence[float]],
+    steps_per_domain: int = 80,
+    initial_block_size: int = 8,
+    initial_gamma: float = 4.0,
+    draft_cost_ratio: float = 0.04,
+    refresh_cost: float = 0.65,
+    refresh_recovery: float = 0.55,
+    trigger_threshold: float = 0.58,
+    seed: int = 0,
+) -> DFlash2AlignmentResult:
+    """Simulate DFlash2 online drafter alignment over drifting domains.
+
+    Tracks per-slot acceptance telemetry via ``SpecVerifyResult`` semantics across
+    sequential domain segments whose acceptance decays down the block ``alpha[0..B-1]``.
+    When trailing mean acceptance drops below ``trigger_threshold``, the online loop
+    adapts block size ``B``, tightens early-position decay ``gamma``, and pays a
+    bounded ``refresh_cost`` (in target-pass units) to partially realign the drafter.
+    """
+    if not domain_accept_profiles:
+        raise ValueError("domain_accept_profiles must be non-empty")
+    if steps_per_domain <= 0:
+        raise ValueError("steps_per_domain must be positive")
+
+    gen = torch.Generator().manual_seed(seed)
+    max_b = min(len(p) for p in domain_accept_profiles)
+    if max_b < 2:
+        raise ValueError("each domain acceptance profile must have length >= 2")
+    static_b = min(initial_block_size, max_b)
+
+    static_tokens = 0
+    static_cost = 0.0
+
+    aligned_tokens = 0
+    aligned_cost = 0.0
+    cur_b = static_b
+    cur_gamma = float(initial_gamma)
+    num_refreshes = 0
+    total_steps = len(domain_accept_profiles) * steps_per_domain
+
+    for seg_idx, raw_profile in enumerate(domain_accept_profiles):
+        base_prof = [max(0.0, min(1.0, float(v))) for v in raw_profile[:max_b]]
+        # Online alignment boost resets on each new domain shift until triggered.
+        aligned_boost = 0.0
+        ewma_accept = base_prof[0]
+
+        for _ in range(steps_per_domain):
+            # 1) Static DFlash: fixed block size, no domain refresh.
+            u_static = torch.rand(static_b, generator=gen, dtype=torch.float64)
+            s_acc = 0
+            for k in range(static_b):
+                if float(u_static[k].item()) <= base_prof[k]:
+                    s_acc += 1
+                else:
+                    break
+            static_tokens += s_acc + 1
+            static_cost += 1.0 + draft_cost_ratio
+
+            # 2) Online-aligned DFlash2: adapts B, gamma, and triggers online refresh on drift.
+            eff_prof = [
+                min(0.95, base_prof[k] + aligned_boost * (1.0 - 0.06 * k))
+                for k in range(cur_b)
+            ]
+            u_al = torch.rand(cur_b, generator=gen, dtype=torch.float64)
+            a_acc = 0
+            for k in range(cur_b):
+                if float(u_al[k].item()) <= eff_prof[k]:
+                    a_acc += 1
+                else:
+                    break
+            aligned_tokens += a_acc + 1
+            # Slightly lower draft compute when block size shrinks.
+            step_draft_cost = draft_cost_ratio * (0.5 + 0.5 * (cur_b / float(static_b)))
+            aligned_cost += 1.0 + step_draft_cost
+
+            obs_rate = a_acc / float(cur_b)
+            ewma_accept = 0.85 * ewma_accept + 0.15 * obs_rate
+
+            # Trigger online alignment refresh if EWMA acceptance drops under drift.
+            if ewma_accept < trigger_threshold and aligned_boost == 0.0 and seg_idx > 0:
+                num_refreshes += 1
+                aligned_cost += refresh_cost
+                # Recover a fraction of the acceptance gap toward 0.85 via online distillation.
+                gap = max(0.0, 0.85 - base_prof[0])
+                aligned_boost = refresh_recovery * gap
+                cur_gamma = max(1.5, cur_gamma * 0.8)
+                cur_b = max(4, min(max_b, static_b if (base_prof[0] + aligned_boost) >= 0.72 else 6))
+                ewma_accept = min(0.95, base_prof[0] + aligned_boost)
+            elif ewma_accept > 0.76 and cur_b < max_b:
+                cur_b = min(max_b, cur_b + 1)
+                cur_gamma = min(6.0, cur_gamma + 0.25)
+
+    static_tau = static_tokens / float(total_steps)
+    aligned_tau = aligned_tokens / float(total_steps)
+    static_unit_cost = static_cost / float(total_steps)
+    aligned_unit_cost = aligned_cost / float(total_steps)
+    static_speedup = static_tokens / static_cost
+    aligned_speedup = aligned_tokens / aligned_cost
+
+    return DFlash2AlignmentResult(
+        num_steps=total_steps,
+        static_mean_tau=static_tau,
+        static_amortized_cost=static_unit_cost,
+        static_speedup=static_speedup,
+        aligned_mean_tau=aligned_tau,
+        aligned_amortized_cost=aligned_unit_cost,
+        aligned_speedup=aligned_speedup,
+        alignment_gain_ratio=aligned_speedup / static_speedup,
+        num_online_refreshes=num_refreshes,
+        final_block_size=cur_b,
+        final_gamma=cur_gamma,
+    )
+

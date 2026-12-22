@@ -440,3 +440,110 @@ def compare_fp4_formats(x: torch.Tensor) -> Dict[str, Dict[str, float]]:
         "nvfp4": m_nv,
         "mixfp4": m_mix,
     }
+
+
+def pack_e2m1_nibbles(indices: torch.Tensor) -> torch.Tensor:
+    """Pack 4-bit E2M1 codebook indices (0..15) two per uint8 byte along the last dim.
+
+    Low nibble (bits 0..3) stores even positions; high nibble (bits 4..7) stores odd
+    positions. Odd last dimensions are zero-padded with index 7 (value ``0.0``).
+    """
+    if indices.dtype != torch.uint8:
+        indices = indices.to(dtype=torch.uint8)
+    if (indices > 15).any():
+        raise ValueError("E2M1 nibble indices must be in [0, 15]")
+    last_dim = indices.shape[-1]
+    if last_dim % 2 != 0:
+        indices = F.pad(indices, (0, 1), value=7)
+    lo = indices[..., 0::2] & 0x0F
+    hi = (indices[..., 1::2] & 0x0F) << 4
+    return (lo | hi).contiguous()
+
+
+def unpack_e2m1_nibbles(packed: torch.Tensor, orig_last_dim: int | None = None) -> torch.Tensor:
+    """Unpack two 4-bit E2M1 indices per uint8 byte back into ``uint8`` codes."""
+    if packed.dtype != torch.uint8:
+        raise ValueError(f"Expected uint8 packed tensor, got {packed.dtype}")
+    lo = packed & 0x0F
+    hi = (packed >> 4) & 0x0F
+    out = torch.stack((lo, hi), dim=-1).flatten(-2)
+    if orig_last_dim is not None:
+        out = out[..., :orig_last_dim]
+    return out.contiguous()
+
+
+@dataclass
+class PackedNVFP4Weight:
+    """2D linear weight ``(N, K)`` stored with 2-element/byte nibble-packed E2M1 codes.
+
+    Uses ``uint8`` packed indices (``N x ceil(K/2)``), per-block FP8 E4M3 scales
+    (1 byte per ``block_size`` elements in hardware; kept as exact E4M3 float32 for CPU
+    execution), and a scalar FP32 global scale (~4.5 bits/element for ``block_size=16``).
+    """
+
+    packed_indices: torch.Tensor  # uint8, shape (N, K_padded // 2)
+    block_scales: torch.Tensor    # float32 (exact FP8 E4M3fn), shape (N, K_padded // block_size)
+    global_scale: torch.Tensor    # scalar float32
+    shape: Tuple[int, int]        # (N, K)
+    padded_k: int
+    block_size: int = 16
+    orig_dtype: torch.dtype = torch.float32
+
+    @property
+    def hardware_storage_bytes(self) -> int:
+        """Exact device memory bytes (4-bit packed codes + 8-bit E4M3 scales + FP32 global)."""
+        n_out, _ = self.shape
+        code_bytes = int(self.packed_indices.numel())
+        scale_bytes = n_out * (self.padded_k // self.block_size)
+        return code_bytes + scale_bytes + 4
+
+    @property
+    def actual_bits_per_element(self) -> float:
+        n_out, k_in = self.shape
+        denom = max(n_out * k_in, 1)
+        return (self.hardware_storage_bytes * 8.0) / denom
+
+
+def pack_nvfp4_linear_weight(weight: torch.Tensor, block_size: int = 16) -> PackedNVFP4Weight:
+    """Quantize and nibble-pack a 2D linear weight ``(N, K)`` into ``PackedNVFP4Weight``."""
+    if weight.ndim != 2:
+        raise ValueError(f"Expected 2D weight (N, K), got shape {tuple(weight.shape)}")
+    if block_size <= 0 or block_size % 2 != 0:
+        raise ValueError(f"block_size must be a positive even integer, got {block_size}")
+    n_out, k_in = weight.shape
+    rem = k_in % block_size
+    padded_k = k_in if rem == 0 else k_in + (block_size - rem)
+    w_pad = F.pad(weight, (0, padded_k - k_in), value=0.0) if padded_k != k_in else weight
+    q = quantize_nvfp4(w_pad, block_size=block_size)
+    idx_2d = q.indices.reshape(n_out, padded_k)
+    scales_2d = q.block_scales.reshape(n_out, padded_k // block_size)
+    packed = pack_e2m1_nibbles(idx_2d)
+    return PackedNVFP4Weight(
+        packed_indices=packed,
+        block_scales=scales_2d,
+        global_scale=q.global_scale,
+        shape=(n_out, k_in),
+        padded_k=padded_k,
+        block_size=block_size,
+        orig_dtype=weight.dtype,
+    )
+
+
+def dequantize_packed_nvfp4_weight(weight: PackedNVFP4Weight) -> torch.Tensor:
+    """Unpack and dequantize ``PackedNVFP4Weight`` back to ``(N, K)``."""
+    n_out, k_in = weight.shape
+    idx_2d = unpack_e2m1_nibbles(weight.packed_indices, orig_last_dim=weight.padded_k)
+    cb = FP4_E2M1_CODEBOOK.to(device=idx_2d.device, dtype=torch.float32)
+    vals = cb[idx_2d.to(dtype=torch.long)].view(n_out, weight.padded_k // weight.block_size, weight.block_size)
+    eff_scales = (weight.block_scales * weight.global_scale).unsqueeze(-1)
+    deq = (vals * eff_scales).reshape(n_out, weight.padded_k)[:, :k_in]
+    return deq.to(dtype=weight.orig_dtype)
+
+
+def nvfp4_gemv_cpu(x: torch.Tensor, weight: PackedNVFP4Weight) -> torch.Tensor:
+    """Reference CPU packed-nibble NVFP4 dequant + GEMV matching eager ``F.linear``."""
+    w_deq = dequantize_packed_nvfp4_weight(weight).to(device=x.device, dtype=torch.float32)
+    xf = x.to(dtype=torch.float32)
+    out = F.linear(xf, w_deq)
+    return out.to(dtype=x.dtype)
+
