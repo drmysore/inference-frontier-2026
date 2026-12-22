@@ -15,11 +15,15 @@ import torch
 import torch.nn.functional as F
 
 from inference_frontier import (
+    Gemma4SharedKVStack,
     MLAAttention,
     TierConfig,
     benchmark_fusion_suite,
+    benchmark_genie4_rollout,
     benchmark_kv_compression,
     compare_fp4_formats,
+    default_mixed_fleet,
+    default_shifting_workload,
     dequantize_nvfp4,
     eval_eviction_recall,
     exact_speculative_verify,
@@ -31,9 +35,14 @@ from inference_frontier import (
     nvfp4_gemv,
     pack_nvfp4_linear_weight,
     quantize_nvfp4,
+    run_alphaevolve_router_search,
+    simulate_afd_vs_colocated,
     simulate_dflash2_online_alignment,
     simulate_dflash_vs_eagle,
+    simulate_gpu_fleet,
+    simulate_kv_aware_cluster,
     simulate_moe_tiering,
+    simulate_mooncake_ep_rebalance,
     simulate_paged_disagg_serving,
     simulate_serving,
 )
@@ -158,6 +167,29 @@ def main() -> None:
     kv_comp_rows = benchmark_kv_compression(context_lengths=(8192, 32768, 131072), seed=0)
     fusion_rows = benchmark_fusion_suite(seed=0)
 
+    # 7. Heterogeneous GPU Fleet (GB200/MI350X/H100/TPU v6e) + vLLM AFD
+    fleet = default_mixed_fleet()
+    windows = default_shifting_workload()
+    fleet_rows = [
+        simulate_gpu_fleet(fleet, windows, mode=m)
+        for m in ("dynamo_llmd_elastic", "disagg_static", "colocated_static")
+    ]
+    afd_res = simulate_afd_vs_colocated(total_dies=16, attn_dies=10, context_len=32768, batch_size=128)
+
+    # 8. Cluster KV-Cache-Aware Routing (llm-d / Dynamo) + Mooncake Store & Elastic EP
+    cluster_reqs = generate_agent_workload(num_requests=96, num_sessions=8, arrival_rate_rps=24.0, seed=4)
+    cluster_rows = [
+        simulate_kv_aware_cluster(cluster_reqs, num_workers=6, policy=p)
+        for p in ("dynamo_llmd_mooncake", "pure_kv_affinity", "least_queue", "round_robin")
+    ]
+    ep_res = simulate_mooncake_ep_rebalance(num_ranks=8, num_experts=128, extra_replica_budget=16, seed=1)
+
+    # 9. Google DeepMind 2026 Frontier (Gemma 4 PLE/Shared-KV, Genie 4, AlphaEvolve)
+    gemma4 = Gemma4SharedKVStack(vocab_size=512, d_model=64, n_heads=4, n_kv_heads=2, num_layers=12, num_shared_kv_layers=5)
+    gemma4_kv = gemma4.kv_cache_savings(seq_len=32768)
+    genie4_res = benchmark_genie4_rollout(horizon_steps=48, seed=0)
+    ae_res = run_alphaevolve_router_search(cluster_reqs, num_workers=6, generations=6, population_size=5, seed=2)
+
     paged_table_lines = "\n".join(
         f"| `{r.kv_format.upper()}` | {r.bytes_per_token} | {r.prefix_hit_rate*100:.1f}% | "
         f"{r.mean_block_utilization*100:.1f}% | {r.mean_internal_fragmentation*100:.2f}% | "
@@ -176,6 +208,18 @@ def main() -> None:
         f"| **{r.operator}** | `{r.max_abs_diff:.2e}` | {r.unfused_hbm_mb:.1f} | "
         f"**{r.fused_hbm_mb:.1f}** | **{r.hbm_traffic_reduction:.2f}×** |"
         for r in fusion_rows
+    )
+
+    fleet_lines = "\n".join(
+        f"| `{r.policy}` | {r.ttft_slo_attainment_pct:.1f}% | {r.tpot_slo_attainment_pct:.1f}% | "
+        f"{r.mean_ttft_ms:.1f} | {r.mean_tpot_ms:.1f} | {r.pool_rebalances} | {r.faults_drained_cleanly} | {r.dropped_requests} |"
+        for r in fleet_rows
+    )
+
+    cluster_lines = "\n".join(
+        f"| `{r.policy}` | {r.hbm_prefix_hit_rate*100:.1f}% | {r.mooncake_remote_hit_rate*100:.1f}% | "
+        f"**{r.total_effective_hit_rate*100:.1f}%** | {r.ttft_p50_ms:.2f} | {r.ttft_p99_ms:.2f} | {r.worker_load_imbalance:.2f}× |"
+        for r in cluster_rows
     )
 
     md = f"""# Reproducible CPU Benchmark Results
@@ -259,6 +303,32 @@ Workload: {len(reqs)} multi-turn agent requests (synthetic default or `--trace` 
 | Fused Operator | Max Abs Diff vs. Unfused | Unfused HBM (MB) | Fused HBM (MB) | HBM Traffic Reduction |
 |---|---:|---:|---:|---:|
 {fusion_lines}
+
+## 7. Heterogeneous GPU Fleet Orchestration (`Dynamo` / `llm-d`) & `vLLM AFD` (`gpu_fleet.py`)
+
+8-node mixed fleet (`2× GB200 NVL72 + 2× AMD MI350X + 2× H100 SXM5 + 2× TPU v6e`) across 4 shifting workload windows with 2 injected XID faults:
+
+| Fleet Policy | TTFT SLO | TPOT SLO | Mean TTFT (ms) | Mean TPOT (ms) | Rebalances | Faults Drained | Dropped Reqs |
+|---|---:|---:|---:|---:|---:|---:|---:|
+{fleet_lines}
+
+- **vLLM Attention-FFN Disaggregation (`10 Attn : 6 FFN` dies, 32K context MoE):** `{afd_res.colocated_tok_s_per_die:.1f}` → **`{afd_res.afd_tok_s_per_die:.1f} tok/s/die`** (**`+{afd_res.throughput_gain_pct:.1f}%`** throughput gain per die).
+
+## 8. Cluster KV-Cache-Aware Routing & Mooncake Global KV Store / Elastic EP (`kv_router_mooncake.py`)
+
+6 mixed `vLLM` + `SGLang` workers serving 96 multi-turn requests (`block_size=64`):
+
+| Routing Policy | Local HBM Hit | Mooncake Remote Hit | Total Effective Hit | TTFT p50 (ms) | TTFT p99 (ms) | Load Imbalance |
+|---|---:|---:|---:|---:|---:|---:|
+{cluster_lines}
+
+- **Mooncake Elastic EP (8 ranks, 128 experts, Zipf `α=1.35`, {ep_res.hot_experts_replicated} hot replicas):** rank load imbalance `{ep_res.static_imbalance:.2f}×` → **`{ep_res.elastic_imbalance:.2f}×`**, p99 step latency `{ep_res.static_p99_step_ms:.2f}` → **`{ep_res.elastic_p99_step_ms:.2f} ms`** (**`{ep_res.tail_speedup:.2f}×`** straggler speedup).
+
+## 9. Google DeepMind 2026 Frontier (`deepmind_frontier.py`)
+
+- **Gemma 4 PLE + Type-Safe Cross-Layer Shared KV (`arXiv:2607.02770`, 12 layers, 5 shared, 32K ctx):** `{gemma4_kv['standard_kv_mb']:.1f} MB` → **`{gemma4_kv['shared_kv_mb']:.1f} MB`** (**`{gemma4_kv['kv_savings_pct']:.1f}%`** KV cache saved with sliding/global type safety).
+- **Genie 4 Action-Conditioned World Model (48-step rollout + live prompt steering):** final latent MSE `{genie4_res.unanchored_final_mse:.4f}` (unanchored) → **`{genie4_res.anchored_final_mse:.4f}`** (keyframe-anchored, **`{genie4_res.drift_reduction_ratio:.2f}×`** drift reduction; consistent horizon `{genie4_res.consistent_horizon_unanchored}` → **`{genie4_res.consistent_horizon_anchored}` steps**).
+- **AlphaEvolve Evolutionary KV-Router Search ({ae_res.generations} gens, {ae_res.evaluations} evals):** TTFT p99 `{ae_res.baseline_ttft_p99_ms:.2f}` → **`{ae_res.evolved_ttft_p99_ms:.2f} ms`** (**`+{ae_res.p99_improvement_pct:.1f}%`** improvement, imbalance `{ae_res.evolved_imbalance:.2f}×`).
 """
     if not args.no_write:
         out = Path(__file__).resolve().parent.parent / "RESULTS.md"

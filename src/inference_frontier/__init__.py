@@ -77,6 +77,15 @@ from inference_frontier.trace_loader import (
     load_moe_trace,
     load_serving_trace,
 )
+from inference_frontier.deepmind_frontier import (
+    AlphaEvolveResult,
+    Gemma4Layer,
+    Gemma4SharedKVStack,
+    Genie4RolloutBenchmark,
+    Genie4WorldSimulator,
+    benchmark_genie4_rollout,
+    run_alphaevolve_router_search,
+)
 from inference_frontier.fused_ops import (
     FusedSwiGLUMLP,
     FusionBenchmarkRow,
@@ -85,6 +94,25 @@ from inference_frontier.fused_ops import (
     fused_online_softmax_attention,
     fused_rmsnorm_residual_quant,
     unfused_rmsnorm_residual_quant,
+)
+from inference_frontier.gpu_fleet import (
+    ACCELERATOR_CATALOG,
+    AFDComparisonResult,
+    AcceleratorProfile,
+    FleetSimulationResult,
+    FleetWindowDemand,
+    default_mixed_fleet,
+    default_shifting_workload,
+    simulate_afd_vs_colocated,
+    simulate_gpu_fleet,
+)
+from inference_frontier.kv_router_mooncake import (
+    ClusterRoutingResult,
+    MooncakeEPResult,
+    MooncakeGlobalKVStore,
+    compute_chained_block_hashes,
+    simulate_kv_aware_cluster,
+    simulate_mooncake_ep_rebalance,
 )
 from inference_frontier.triton_nvfp4 import (
     HAS_TRITON,
@@ -153,4 +181,26 @@ __all__ = [
     "fused_online_softmax_attention",
     "fused_moe_dispatch_combine",
     "benchmark_fusion_suite",
+    "ACCELERATOR_CATALOG",
+    "AcceleratorProfile",
+    "FleetWindowDemand",
+    "FleetSimulationResult",
+    "AFDComparisonResult",
+    "default_mixed_fleet",
+    "default_shifting_workload",
+    "simulate_gpu_fleet",
+    "simulate_afd_vs_colocated",
+    "MooncakeGlobalKVStore",
+    "ClusterRoutingResult",
+    "MooncakeEPResult",
+    "compute_chained_block_hashes",
+    "simulate_kv_aware_cluster",
+    "simulate_mooncake_ep_rebalance",
+    "Gemma4Layer",
+    "Gemma4SharedKVStack",
+    "Genie4WorldSimulator",
+    "Genie4RolloutBenchmark",
+    "AlphaEvolveResult",
+    "benchmark_genie4_rollout",
+    "run_alphaevolve_router_search",
 ]

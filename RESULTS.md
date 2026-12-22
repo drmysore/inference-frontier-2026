@@ -88,3 +88,34 @@ Workload: 64 multi-turn agent requests (synthetic default or `--trace` replay).
 | **Fused SwiGLU (Packed Gate+Up)** | `0.00e+00` | 675.3 | **247.5** | **2.73×** |
 | **Tiled Online-Softmax Attn (Flash)** | `3.58e-07` | 2281.7 | **134.2** | **17.00×** |
 | **Fused MoE Top-K Dispatch+Combine** | `4.77e-07` | 201.3 | **100.7** | **2.00×** |
+
+## 7. Heterogeneous GPU Fleet Orchestration (`Dynamo` / `llm-d`) & `vLLM AFD` (`gpu_fleet.py`)
+
+8-node mixed fleet (`2× GB200 NVL72 + 2× AMD MI350X + 2× H100 SXM5 + 2× TPU v6e`) across 4 shifting workload windows with 2 injected XID faults:
+
+| Fleet Policy | TTFT SLO | TPOT SLO | Mean TTFT (ms) | Mean TPOT (ms) | Rebalances | Faults Drained | Dropped Reqs |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `dynamo_llmd_elastic` | 100.0% | 100.0% | 23.1 | 13.5 | 2 | 2 | 0 |
+| `disagg_static` | 100.0% | 91.0% | 20.3 | 18.0 | 0 | 0 | 37 |
+| `colocated_static` | 100.0% | 96.6% | 28.8 | 18.1 | 0 | 0 | 37 |
+
+- **vLLM Attention-FFN Disaggregation (`10 Attn : 6 FFN` dies, 32K context MoE):** `1226.0` → **`1550.0 tok/s/die`** (**`+26.4%`** throughput gain per die).
+
+## 8. Cluster KV-Cache-Aware Routing & Mooncake Global KV Store / Elastic EP (`kv_router_mooncake.py`)
+
+6 mixed `vLLM` + `SGLang` workers serving 96 multi-turn requests (`block_size=64`):
+
+| Routing Policy | Local HBM Hit | Mooncake Remote Hit | Total Effective Hit | TTFT p50 (ms) | TTFT p99 (ms) | Load Imbalance |
+|---|---:|---:|---:|---:|---:|---:|
+| `dynamo_llmd_mooncake` | 81.3% | 7.5% | **88.7%** | 5.33 | 48.00 | 3.69× |
+| `pure_kv_affinity` | 43.9% | 0.0% | **43.9%** | 244.23 | 760.62 | 6.00× |
+| `least_queue` | 41.1% | 0.0% | **41.1%** | 48.00 | 122.67 | 3.25× |
+| `round_robin` | 31.6% | 0.0% | **31.6%** | 53.33 | 117.60 | 1.00× |
+
+- **Mooncake Elastic EP (8 ranks, 128 experts, Zipf `α=1.35`, 16 hot replicas):** rank load imbalance `6.51×` → **`1.43×`**, p99 step latency `8.27` → **`2.30 ms`** (**`3.59×`** straggler speedup).
+
+## 9. Google DeepMind 2026 Frontier (`deepmind_frontier.py`)
+
+- **Gemma 4 PLE + Type-Safe Cross-Layer Shared KV (`arXiv:2607.02770`, 12 layers, 5 shared, 32K ctx):** `50.3 MB` → **`29.4 MB`** (**`41.7%`** KV cache saved with sliding/global type safety).
+- **Genie 4 Action-Conditioned World Model (48-step rollout + live prompt steering):** final latent MSE `0.1882` (unanchored) → **`0.0355`** (keyframe-anchored, **`5.30×`** drift reduction; consistent horizon `23` → **`48` steps**).
+- **AlphaEvolve Evolutionary KV-Router Search (6 gens, 31 evals):** TTFT p99 `48.05` → **`48.00 ms`** (**`+0.1%`** improvement, imbalance `3.69×`).
