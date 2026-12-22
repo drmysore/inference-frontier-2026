@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/drmysore/inference-frontier-2026/actions/workflows/ci.yml/badge.svg)](https://github.com/drmysore/inference-frontier-2026/actions/workflows/ci.yml)
 
-CPU-verifiable PyTorch reference implementations, **73 passing CPU unit tests**, reproducible benchmark output, a live-verified **Top 30 repository dossier**, **39 verified upstream contribution branches across 31 repositories**, and an AMD MI / NVIDIA GB200 GPU benchmark harness covering late-2026 LLM inference techniques.
+CPU-verifiable PyTorch reference implementations, **114 passing CPU unit tests**, reproducible benchmark output, a live-verified **Top 30 repository dossier**, **39 verified upstream contribution branches across 31 repositories**, and an AMD MI / NVIDIA GB200 GPU benchmark harness covering late-2026 (through **Dec 22, 2026**) LLM inference techniques.
 
 Dependencies: `torch>=2.2`, `numpy>=1.26`.
 
@@ -10,6 +10,9 @@ Dependencies: `torch>=2.2`, `numpy>=1.26`.
 
 | Module | Technique & References | Measured Result (`RESULTS.md`) |
 |---|---|---|
+| [`dec2026_spec_moe.py`](src/inference_frontier/dec2026_spec_moe.py) | **Spec-MK** persistent MegaKernel (`arXiv:2612.30452`, Dec 18) + **Adaptive 2/3/4-Bit MoE** (`arXiv:2612.31103`, Dec 21) | `0.0` token/KV diff vs. serial across 100 steps; **`1.34–1.47×`** vs. SGLang (`1.80–1.99×` vs. vLLM) on B200 & **`1.38–1.54×`** on MI350X; Progressive MoE cuts storage traffic **`4.48×`** (`8.93×` lower MSE than uniform 2-bit at `16 b/tok`) |
+| [`dec2026_kv_compression.py`](src/inference_frontier/dec2026_kv_compression.py) | **SealKV** (`arXiv:2612.02036`), **DEFECT** (`arXiv:2612.22714`, Dec 14), **KV-Cheese** (`arXiv:2612.22802`, Dec 14) | SealKV 2-bit: **`22.94 dB`** K-SQNR (+15.9 dB vs. rotated 2-bit, `100%` needle, `6.12×` compression); DEFECT @ `2.13 BPE` (`7.32×`): **`5.51×` lower logit MSE**; KV-Cheese: **`60%` KV evicted**, `100%` tool recall, **`0` re-prefill**, **`2.3×` throughput** |
+| [`dec2026_reasoning_control.py`](src/inference_frontier/dec2026_reasoning_control.py) | **ARCA** (`arXiv:2612.31065`, Dec 18), **TrieDecision** (`arXiv:2612.30851`, Dec 17), **Ville e-Process Stopping** (`arXiv:2612.04034`) | Solves Kimi K3.2 Flash-style overthinking: ARCA lifts acc `66.7% →` **`90.0%`** at **`3.27×` fewer tokens** (`-69.4%`); e-Process cuts samples **`59.8%`** (`2.49×`) at `0.0275 <= 0.05` Type-I; TrieDecision proves `0.0` leakage & **`3.21×` FLOP speedup** |
 | [`nvfp4.py`](src/inference_frontier/nvfp4.py) & [`triton_nvfp4.py`](src/inference_frontier/triton_nvfp4.py) | **NVFP4** vs. **MXFP4** vs. **MixFP4** + 4-bit nibble packing & fused Triton GEMV (`arXiv:2509.25149`, `2605.31035`) | Exact `E2M1`/`E4M3`/`E8M0` block-16/32 quantization; NVFP4 beats MXFP4 by `+5.39 dB` SQNR on heavy-tailed outliers (`21.09` vs. `15.70 dB`); packed GEMV matches eager (`0.00e+00` rel L2, `4.5001` bpe) |
 | [`fused_ops.py`](src/inference_frontier/fused_ops.py) | **Kernel Fusion** (Residual+RMSNorm+FP8/NVFP4 Quant + Triton kernel, packed SwiGLU, Flash Online-Softmax, MoE Dispatch+Combine) | Exact numerical parity (`<1e-6` max abs diff vs. unfused); cuts HBM traffic `1.86×` (Add+RMSNorm+FP8), `2.73×` (SwiGLU), `17.0×` (Flash Online-Softmax), `2.00×` (MoE Dispatch+Combine) |
 | [`gpu_fleet.py`](src/inference_frontier/gpu_fleet.py) | **Heterogeneous GPU Fleet Orchestrator** (`GB200`/`MI350X`/`H100`/`TPU v6e`, `Dynamo`/`llm-d` dynamic P/D + XID drain) & **`vLLM AFD`** (`arXiv:2611.07149`) | `100%` TTFT & TPOT SLO attainment, `0` dropped reqs across 2 XID faults (vs. `37` dropped static); `vLLM AFD` gains **`+26.4%`** tok/s/die (`1226 → 1550`) on 32K MoE |
@@ -35,5 +38,6 @@ Dependencies: `torch>=2.2`, `numpy>=1.26`.
 pip install -e ".[dev]"
 pytest -v
 PYTHONPATH=src python -m benchmarks.run_all
+PYTHONPATH=src python -m benchmarks.run_dec2026_frontier
 ./scripts/open_upstream_prs.sh --dry-run
 ```
