@@ -1,0 +1,592 @@
+[
+  {
+    "upstream": "vllm-project/vllm",
+    "fork": "drmysore/vllm",
+    "base": "main",
+    "branch": "fix/issue-76458-hermes-streaming-perf",
+    "issue": 76458,
+    "title": "[Perf][Tool Parser] Optimize Hermes2ProToolParser streaming and shared parser utils",
+    "body": "Eliminate three per-token streaming bottlenecks in Hermes2ProToolParser and vllm/tool_parsers/utils.py (module-level regexes, fast-reject incomplete JSON, str.find partial_tag_overlap). Fixes #76458.",
+    "files_changed": [
+      "vllm/tool_parsers/hermes_tool_parser.py",
+      "vllm/tool_parsers/utils.py",
+      "tests/tool_parsers/test_utils.py"
+    ],
+    "verification": "Verified branch on drmysore/vllm (upstream issue #76458 open, no competing PR)."
+  },
+  {
+    "upstream": "vllm-project/vllm",
+    "fork": "drmysore/vllm",
+    "base": "main",
+    "branch": "fix/issue-76485-nixl-oot-numa-affinity",
+    "issue": 76485,
+    "title": "[Bugfix][KV Connector] Gate NIXL NUMA core reservation on platform hook",
+    "body": "Add Platform.reserve_nixl_kv_transfer_cores() (False default, True on CpuPlatform) so out-of-tree platforms subclassing CpuPlatform can opt out cleanly. Fixes #76485.",
+    "files_changed": [
+      "vllm/platforms/interface.py",
+      "vllm/platforms/cpu.py",
+      "vllm/distributed/kv_transfer/kv_connector/v1/nixl/base_worker.py",
+      "tests/v1/kv_connector/unit/test_nixl_connector.py"
+    ],
+    "verification": "Verified branch on drmysore/vllm (upstream issue #76485 open, no competing PR)."
+  },
+  {
+    "upstream": "vllm-project/vllm",
+    "fork": "drmysore/vllm",
+    "base": "main",
+    "branch": "fix/issue-76496-kv-offload-metrics-docs",
+    "issue": 76496,
+    "title": "[Doc][KV Offload] Document connector transfer and tiered offloading metrics",
+    "body": "Document all OffloadingConnector and TieringOffloadingMetrics series + PromQL queries in docs/features/kv_offloading_usage.md and docs/usage/metrics.md with a doc-parity unit test. Fixes #76496.",
+    "files_changed": [
+      "docs/features/kv_offloading_usage.md",
+      "docs/usage/metrics.md",
+      "tests/v1/kv_connector/unit/offloading_connector/test_metrics.py"
+    ],
+    "verification": "Verified branch on drmysore/vllm (upstream issue #76496 open, no competing PR)."
+  },
+  {
+    "upstream": "sgl-project/sglang",
+    "fork": "drmysore/sglang",
+    "base": "main",
+    "branch": "feat/issue-48472-scheduler-run-one-iteration",
+    "issue": 48472,
+    "title": "[Feat] scheduler: Add public Scheduler.run_one_iteration() API (#48472)",
+    "body": "Add public single-iteration Scheduler.run_one_iteration() API for in-process Scheduler driving with unit tests. Fixes #48472.",
+    "files_changed": [
+      "python/sglang/srt/managers/scheduler.py",
+      "test/registered/unit/managers/test_scheduler_graceful_exit.py"
+    ],
+    "verification": "Verified branch on drmysore/sglang (upstream issue #48472 open, no competing PR)."
+  },
+  {
+    "upstream": "sgl-project/sglang",
+    "fork": "drmysore/sglang",
+    "base": "main",
+    "branch": "feat/issue-50171-docker-entrypoint",
+    "issue": 50171,
+    "title": "[Feat] docker: Add backwards-compatible ENTRYPOINT to engine images (#50171)",
+    "body": "Add backwards-compatible docker/entrypoint.sh wired into docker/Dockerfile with full dispatch unit test suite. Fixes #50171.",
+    "files_changed": [
+      "docker/Dockerfile",
+      "docker/entrypoint.sh",
+      "test/registered/unit/test_docker_entrypoint.py"
+    ],
+    "verification": "Verified branch on drmysore/sglang (upstream issue #50171 open, no competing PR)."
+  },
+  {
+    "upstream": "sgl-project/sglang",
+    "fork": "drmysore/sglang",
+    "base": "main",
+    "branch": "feat/issue-55958-keenable-web-search",
+    "issue": 55958,
+    "title": "[Feat] entrypoints/search: Add Keenable as an opt-in web search provider (#55958)",
+    "body": "Add Keenable as an opt-in SGLANG_WEB_SEARCH_PROVIDER with client, env config, docs, and unit tests. Fixes #55958.",
+    "files_changed": [
+      "python/sglang/srt/entrypoints/search/keenable_client.py",
+      "python/sglang/srt/entrypoints/search/backend.py",
+      "python/sglang/srt/environ.py",
+      "docs/docs/advanced_features/web_search.mdx",
+      "test/registered/unit/entrypoints/openai/test_native_web_search.py"
+    ],
+    "verification": "Verified branch on drmysore/sglang (upstream issue #55958 open, no competing PR)."
+  },
+  {
+    "upstream": "ai-dynamo/dynamo",
+    "fork": "drmysore/dynamo",
+    "base": "main",
+    "branch": "fix/issue-18196-filestore-lease-loss",
+    "issue": 18196,
+    "title": "fix(runtime): handle FileStore lease loss and expiry-thread oversleep",
+    "body": "Trigger phased runtime shutdown on FileStore lease loss and skip one expiry sweep after host suspend/oversleep. Closes #18196.",
+    "files_changed": [
+      "lib/runtime/src/distributed.rs",
+      "lib/runtime/src/storage/kv.rs",
+      "lib/runtime/src/storage/kv/file.rs"
+    ],
+    "verification": "Verified branch on drmysore/dynamo (upstream issue #18196 open, no competing PR)."
+  },
+  {
+    "upstream": "ai-dynamo/dynamo",
+    "fork": "drmysore/dynamo",
+    "base": "main",
+    "branch": "fix/issue-18696-otel-resource-attributes",
+    "issue": 18696,
+    "title": "fix(runtime): apply OTEL_RESOURCE_ATTRIBUTES to OTLP traces and logs",
+    "body": "Build OTel resource via shared build_otel_resource helper using Resource::builder() and document OTEL_RESOURCE_ATTRIBUTES. Closes #18696.",
+    "files_changed": [
+      "lib/runtime/src/logging.rs",
+      "docs/fern/pages/reference/observability/environment-variables.mdx"
+    ],
+    "verification": "Verified branch on drmysore/dynamo (upstream issue #18696 open, no competing PR)."
+  },
+  {
+    "upstream": "ai-dynamo/dynamo",
+    "fork": "drmysore/dynamo",
+    "base": "main",
+    "branch": "fix/issue-19707-reserve-kv-cache-report-mode",
+    "issue": 19707,
+    "title": "fix(vllm): reserve kv_cache_report_mode to prevent full-mode KV event over-refcounting",
+    "body": "Reserve kv_cache_report_mode across Rust OpenAI/TITO validation and Python vLLM handlers with unit tests. Closes #19707.",
+    "files_changed": [
+      "lib/frontend/protocols/src/openai/validate.rs",
+      "lib/backends/vllm/src/generate_format/generate.rs",
+      "lib/backends/vllm/src/generate_format/generate/tests.rs",
+      "components/src/dynamo/vllm/handlers.py",
+      "components/src/dynamo/vllm/engine_generate.py",
+      "components/src/dynamo/vllm/tests/test_vllm_engine_generate.py",
+      "components/src/dynamo/vllm/tests/test_vllm_tito_parity.py"
+    ],
+    "verification": "Verified branch on drmysore/dynamo (upstream issue #19707 open, no competing PR)."
+  },
+  {
+    "upstream": "triton-lang/triton",
+    "fork": "drmysore/triton",
+    "base": "main",
+    "branch": "fix/issue-12584-future-kernel-failed-reread",
+    "issue": 12584,
+    "title": "[Runtime] Preserve compilation error on repeated FutureKernel.result() calls",
+    "body": "Record failed async compilation exception on FutureKernel so repeated result() calls re-raise the original error and run cleanup at most once. Fixes #12584.",
+    "files_changed": [
+      "python/triton/runtime/_async_compile.py",
+      "python/test/unit/runtime/test_cache.py"
+    ],
+    "verification": "Verified branch on drmysore/triton (upstream issue #12584 open, no competing PR)."
+  },
+  {
+    "upstream": "triton-lang/triton",
+    "fork": "drmysore/triton",
+    "base": "main",
+    "branch": "fix/issue-12764-tuple-constexpr-serialization",
+    "issue": 12764,
+    "title": "[Runtime] Recursively encode and decode nested tuple constexprs in specialization data",
+    "body": "Recurse into tuple/list elements and constexpr payloads in _encode_constant and _decode_constant for jit hooks and preload. Fixes #12764.",
+    "files_changed": [
+      "python/triton/runtime/jit.py",
+      "python/test/unit/runtime/test_cache.py"
+    ],
+    "verification": "Verified branch on drmysore/triton (upstream issue #12764 open, no competing PR)."
+  },
+  {
+    "upstream": "triton-lang/triton",
+    "fork": "drmysore/triton",
+    "base": "main",
+    "branch": "fix/issue-12765-autotune-heuristics-key",
+    "issue": 12765,
+    "title": "[Autotuner] Reject tuning keys computed by an inner @triton.heuristics",
+    "body": "Collect inner Heuristics argument names in Autotuner.__init__() and raise ValueError if any appear in key. Fixes #12765.",
+    "files_changed": [
+      "python/triton/runtime/autotuner.py",
+      "python/test/unit/runtime/test_autotuner.py"
+    ],
+    "verification": "Verified branch on drmysore/triton (upstream issue #12765 open, no competing PR)."
+  },
+  {
+    "upstream": "deepseek-ai/FlashMLA",
+    "fork": "drmysore/FlashMLA",
+    "base": "main",
+    "branch": "fix/issue-260-ascend-3510-dcci",
+    "issue": 260,
+    "title": "Fix Ascend dav-3510 link error by using asc_dcci_entire_all()",
+    "body": "### Summary\n\nFixes #260.\n\nIn CANN 9.2.x and CANN 9.3.0 weekly, `c_api/cache_ctrl/cache_ctrl.h` declares `asc_dcci_entire_ub()` for all architectures, but its implementation is only provided for `__NPU_ARCH__ == 2201`. On `dav-3510` (Ascend 950), `asc_dcci_entire_ub()` is not supported and only `asc_dcci_entire_all()` / `_out` / `_atomic` are defined, causing an `undefined symbol: asc_dcci_entire_ub()` error at device link time.\n\n### Changes\n\n- Guard the `asc_dcci_entire_ub()` call in `run_process_index` (`csrc/ascend_kernels/prefill/sparse/kernel_body.h`) with `#if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3510)` to call `asc_dcci_entire_all()` on `dav-3510` while preserving `asc_dcci_entire_ub()` on other architectures.",
+    "files_changed": [
+      "csrc/ascend_kernels/prefill/sparse/kernel_body.h"
+    ],
+    "verification": "Preprocessed all 36 Ascend .asc instantiations via g++ -std=c++20 -E across 3510/2201/undef; compiled with -Wall -Wextra -Werror and inspected symbols via nm -C."
+  },
+  {
+    "upstream": "llm-d/llm-d",
+    "fork": "drmysore/llm-d",
+    "base": "main",
+    "branch": "fix/issue-3370-uninstall-prometheus-finalizers",
+    "issue": 3370,
+    "title": "fix(observability): delete Prometheus/Alertmanager CRs before helm uninstall",
+    "body": "## Summary\n\n`guides/recipes/observability/install-prometheus-grafana.sh -u` ran `helm uninstall` directly before `kubectl delete namespace`. Because `helm uninstall` removes the Prometheus operator in the same operation, the `Prometheus` and `Alertmanager` CRs kept their `monitoring.coreos.com/status-cleanup` finalizers with no operator left to clear them, causing `kubectl delete namespace` to hang in `Terminating`.\n\nIn `uninstall()`, before running `helm uninstall` for an installed `llmd` release, the script now deletes `prometheuses.monitoring.coreos.com` and `alertmanagers.monitoring.coreos.com` in `${MONITORING_NAMESPACE}` with `--all --ignore-not-found --wait=true --timeout=3m`, logging a warning and continuing if the delete fails or times out.\n\nAdded `guides/recipes/observability/tests/test-uninstall-finalizers.sh` (and a small `STUB_FAIL_CR_DELETE` hook in `guides/recipes/observability/tests/bin/cluster-command`), wired into `.github/workflows/ci-kustomize-dry-run.yaml`.\n\nFixes #3370",
+    "files_changed": [
+      "guides/recipes/observability/install-prometheus-grafana.sh",
+      "guides/recipes/observability/tests/bin/cluster-command",
+      "guides/recipes/observability/tests/test-uninstall-finalizers.sh",
+      ".github/workflows/ci-kustomize-dry-run.yaml"
+    ],
+    "verification": "test-uninstall-finalizers.sh (19/19), test-kubeconfig-targeting.sh (9/9), test-existing-operator.sh (19/19), bash -n, YAML check, git diff --check passed."
+  },
+  {
+    "upstream": "z-lab/dflash",
+    "fork": "drmysore/dflash",
+    "base": "main",
+    "branch": "fix/dflash-generate-timing-and-validation",
+    "issue": null,
+    "title": "Fix non-CUDA timing and boundary validation in dflash_generate",
+    "body": "### Summary\n\nFixes concrete runtime crashes and edge-case bugs in `dflash/model.py`:\n1. Non-CUDA & multi-GPU timing crash (`_cuda_time` -> `_sync_time` synchronizing `target.device` only on CUDA/MPS/XPU).\n2. `max_new_tokens == 0` `ZeroDivisionError` & wasted prefill.\n3. Input boundary & non-finite temperature validation (`ValueError`).\n4. Non-contiguous probability sampling (`probs.reshape` instead of `.view`).\n\n### Verification\n\nAdded 17 CPU unit tests in `tests/test_dflash_generate.py` (17/17 passed).",
+    "files_changed": [
+      "dflash/model.py",
+      "tests/test_dflash_generate.py"
+    ],
+    "verification": "pytest -v -> 17 passed; python -m dflash.cli --help OK."
+  },
+  {
+    "upstream": "antirez/ds4",
+    "fork": "drmysore/ds4",
+    "base": "main",
+    "branch": "fix/issue-1132-png-interlace-bitdepths",
+    "issue": 1132,
+    "title": "png: support Adam7 interlaced, 16-bit, and low-bit grayscale PNGs",
+    "body": "Fixes #1132.\n\n### Summary\n`third_party/iris/png.h` previously rejected all interlaced PNGs, 16-bit PNGs, and 1/2/4-bit grayscale PNGs with `invalid or unsupported PNG image`.\n\n### Changes\n- `third_party/iris/png.h`: Accept valid ISO/IEC 15948 PNG IHDR combinations (Adam7 interlacing, 1/2/4/8/16-bit grayscale, 8/16-bit RGB/GA/RGBA), update `png_unfilter_row()` bpp calculation, decode Adam7 passes with overflow checks, and add `png_decode_scanline()`.\n- `tests/test_image_decode.c`: Add self-contained C regression tests covering all 15 valid `(color_type, bit_depth)` modes across 7 dimensions (both non-interlaced and Adam7), all 5 PNG filter types, and invalid header/truncation rejection.\n\n### Verification\n- `make -j2 tests/test_image_decode && ./tests/test_image_decode`: PASS\n- ASan/UBSan (`-fsanitize=address,undefined -Wall -Wextra -Werror`): PASS\n- `tests/test_deepseek4_vision_image`: PASS\n- 314-case Pillow bit-exact cross-check + 6 vision fixtures: PASS",
+    "files_changed": [
+      "third_party/iris/png.h",
+      "tests/test_image_decode.c"
+    ],
+    "verification": "C tests + ASan/UBSan + vision test + 314-case Pillow bit-exact cross-check all PASS."
+  },
+  {
+    "upstream": "LMCache/LMCache",
+    "fork": "drmysore/LMCache",
+    "base": "dev",
+    "branch": "fix/issue-7631-incomplete-sse-stream",
+    "issue": 7631,
+    "title": "[Bugfix][CLI] Fail bench engine requests on incomplete SSE streams",
+    "body": "## Summary\n- Add `_extract_finish_reason()` in `lmcache/cli/commands/bench/engine_bench/request_sender.py` and track the terminal `finish_reason` across streamed chunks in `RequestSender.send_request()`.\n- When the SSE stream ends before any choice reports a non-empty `finish_reason`, fail the request with `Stream ended prematurely before receiving a finish_reason`, keeping `successful=False`, `ttft=-1.0`, zero token counts, and empty callback text.\n- Add unit tests and an end-to-end local HTTP SSE server test (matching #7631 repro).\n\nFixes #7631",
+    "files_changed": [
+      "lmcache/cli/commands/bench/engine_bench/request_sender.py",
+      "tests/cli/commands/bench/engine_bench/test_request_sender.py",
+      "tests/cli/commands/bench/test_bench_command.py"
+    ],
+    "verification": "49 pytest tests + ruff check/format + mypy + SPDX/import/frozen-interface checks all passed."
+  },
+  {
+    "upstream": "flashinfer-ai/flashinfer",
+    "fork": "drmysore/flashinfer",
+    "base": "main",
+    "branch": "fix/issue-11183-per-call-auto-backends",
+    "issue": 11183,
+    "title": "fix(utils): scope backend_requirement auto selection per call via ContextVar",
+    "body": "## Summary\n\nFixes #11183.\n\n`@backend_requirement` previously stored `backend=\"auto\"` selection on a shared function attribute, letting concurrent or nested calls overwrite each other's backend selection.\n\n### Changes\n- `flashinfer/utils.py`: Scope auto-selected backends per call via `ContextVar` with `try`/`finally` reset, expose `get_suitable_auto_backends()`, return `dropped` locally, and handle `skip_check=True` cleanly.\n- `flashinfer/gemm/gemm_base.py`, `gemm_svdquant.py`, `topk_varlen/topk_varlen.py`: Switch auto-dispatching APIs to `get_suitable_auto_backends()` and remove duplicate per-API ContextVar boilerplate.\n- `tests/cpu/utils/test_decorators.py`: Add concurrent-thread, nested re-entrant, `skip_check=True`, and experimental-hint isolation tests.\n\n### Verification\n405 CPU unit tests passed + ruff check & format passed.",
+    "files_changed": [
+      "flashinfer/utils.py",
+      "flashinfer/gemm/gemm_base.py",
+      "flashinfer/gemm/gemm_svdquant.py",
+      "flashinfer/topk_varlen/topk_varlen.py",
+      "tests/cpu/utils/test_decorators.py"
+    ],
+    "verification": "405 passed via pytest + ruff check & ruff format --check passed."
+  },
+  {
+    "upstream": "Niko1221/Strata",
+    "fork": "drmysore/Strata",
+    "base": "main",
+    "branch": "fix/issue-10724-lm-staging-ring",
+    "issue": 10724,
+    "title": "[Engine] Fix layer-major prefill staging ring sizing and group cap (#10724)",
+    "body": "## Summary\nFixes #10724 (also addresses #10701 and #10692).\n\nIn `Prefill::lm_run`, `stage_n` was computed from `m.ring` (8) while non-Q4S grouped paths kept `max_grp_staged = MMQ_GROUP` (16), leaving `stage_of[u] == -1` and passing NULL blob pointers into grouped kernels.\n\n- Extracted pure `strata::prefill::lm_stage_plan` into `engine/include/strata/prefill/lm_walk_rule.hpp`.\n- Uses `max(m.ring, m.ring_room_at)` for `stage_n`, caps `max_grp_staged <= max(1, stage_n / 2)`, clamps `lookahead >= 0`, and adds defensive NULL/job guards in `lm_run`.\n\n## Validation\n- `cmake --preset cpu-check` + `ctest` (`lm_walk_rule_test`, `pp_pool_tracker_test`, `staged_group_rule_test`): 3/3 PASS\n- `g++` & `clang++` (`-std=c++20 -Wall -Wextra -Werror`): 0 warnings, PASS\n- `tools/check_no_ggml.py --sources`: 0 problems",
+    "files_changed": [
+      "engine/include/strata/prefill/lm_walk_rule.hpp",
+      "engine/src/prefill/prefill.cpp",
+      "engine/tests/prefill/lm_walk_rule_test.cpp"
+    ],
+    "verification": "ctest 3/3 PASS + g++/clang++ -Werror PASS + check_no_ggml.py 0 problems (GPU compile noted for MI/GB200)."
+  },
+  {
+    "upstream": "magnitudedev/magnitude",
+    "fork": "drmysore/magnitude",
+    "base": "main",
+    "branch": "fix/issue-779-linux-relaunch-pid-reuse",
+    "issue": 779,
+    "title": "fix(desktop): verify process start time in Linux relaunch waiter",
+    "body": "### Summary\nFixes #779.\n\n`linuxRelaunchCommand` (`desktop/src/linux-relaunch.ts`) previously polled bare PID liveness (`kill -0`), hanging indefinitely if the exiting app's PID was recycled before the next 0.2 s probe.\n\n- Reads `/proc/<pid>/stat` field 22 (`starttime`) and verifies start ticks + non-zombie state in a pure POSIX `/bin/sh` loop safely handling spaces, parentheses, newlines, and globs in `comm`.\n- Added `.changeset/fix-779-linux-relaunch-pid-reuse.md` and unit/process tests in `desktop/src/linux-relaunch.test.ts`.\n\n### Verification\n`bun test desktop/src/linux-relaunch.test.ts` (6/6 pass, 22 assertions, 3x), `bun build --target=node`, and real-process `PR_SET_NAME` stress tests under `dash` and `bash`.",
+    "files_changed": [
+      "desktop/src/linux-relaunch.ts",
+      "desktop/src/linux-relaunch.test.ts",
+      ".changeset/fix-779-linux-relaunch-pid-reuse.md"
+    ],
+    "verification": "bun test (6/6, 22 assertions) + bun build + real-process dash/bash PR_SET_NAME check PASS."
+  },
+  {
+    "upstream": "ggml-org/llama.cpp",
+    "fork": "drmysore/llama.cpp",
+    "base": "master",
+    "branch": "fix/issue-35412-quantize-chunk-validation",
+    "issue": 35412,
+    "title": "ggml : validate n_per_row and bounds in ggml_quantize_chunk",
+    "body": "## Overview\n\nFixes #35412.\n\n`ggml_quantize_chunk()` previously evaluated `start % n_per_row` and `start / n_per_row` without checking `n_per_row > 0` (trapping with `SIGFPE`), and in Release builds did not enforce `n_per_row % blck_size == 0`.\n\n- `ggml/src/ggml.c`: Assert valid `type`, `blck_size > 0`, `start >= 0`, `nrows >= 0`, `n_per_row > 0`, and `n_per_row % blck_size == 0` via `GGML_ASSERT`.\n- `tests/test-quantize-fns.cpp`: Add `test_quantize_chunk_validation()` covering invalid and aligned calls.\n\n## Verification\nBuilt `test-quantize-fns` in Release mode with `LLAMA_FATAL_WARNINGS=ON`: 0 warnings, `ctest -R test-quantize-fns` 1/1 PASS.",
+    "files_changed": [
+      "ggml/src/ggml.c",
+      "tests/test-quantize-fns.cpp"
+    ],
+    "verification": "Release build with LLAMA_FATAL_WARNINGS=ON (0 warnings) + ctest -R test-quantize-fns PASS."
+  },
+  {
+    "upstream": "cloudflareresearch/infire",
+    "fork": "drmysore/infire",
+    "base": "main",
+    "branch": "fix/chat-template-map-get",
+    "issue": null,
+    "title": "Fix ChatTemplate map.get() panic, default handling, and missing-key semantics",
+    "body": "Fixes several bugs in the custom Jinja `map.get()` callback in `ChatTemplate::new` (`infire-server/src/schema.rs`):\n- Prevent out-of-bounds panic on 0-arg `.get()` via `minijinja::value::from_args`.\n- Honor optional default argument `.get(key, default)`.\n- Return `none` instead of `UNDEFINED` on missing keys without a default.\n- Reject >2 arguments with `TooManyArguments` and remove brittle substring gate.\n\nAdded unit tests covering all cases.\n\nVerification: `cargo fmt --check`, `cargo test --lib -p infire-server` (37/37), `cargo clippy`, `cargo test -p infire-model-bundle` (2/2) all PASS.",
+    "files_changed": [
+      "infire-server/src/schema.rs"
+    ],
+    "verification": "cargo fmt + cargo test (37/37 + 2/2) + cargo clippy + cargo check --all-targets PASS."
+  },
+  {
+    "upstream": "JustVugg/colibri",
+    "fork": "drmysore/colibri",
+    "base": "dev",
+    "branch": "fix/issue-3471-dsv41-image-cap",
+    "issue": 3471,
+    "title": "deepseek_v41, serve_codec: raise IMAGE payload cap to 64 MiB, drain rejected IMAGE payloads, and report errors (#3471)",
+    "body": "## Summary\nFixes #3471.\n\n- Raises `v41_wire.max_payload_bytes` to 64 MiB (`1u << 26`) in `c/deepseek_v41.c` matching sibling vision engines.\n- Adds `coli_serve_skip_payload()` in `c/serve_codec.h` to drain rejected IMAGE payloads without heap allocation so raw pixel bytes are never parsed as commands.\n- Emits `ERROR` for refused IMAGE frames and suppresses the paired buffered `SUBMIT` instead of running imageless.\n- Adds C unit tests in `c/tests/test_serve_codec.c` and `c/tests/test_dsv41_serve_budget.c`.\n\n## Validation\n4 C test binaries + `deepseek_v41` CPU build + `gcc -O2 -Wall -Wextra -Werror`: all PASS.",
+    "files_changed": [
+      "c/deepseek_v41.c",
+      "c/serve_codec.h",
+      "c/tests/test_dsv41_serve_budget.c",
+      "c/tests/test_serve_codec.c"
+    ],
+    "verification": "4 C test binaries + deepseek_v41 CPU build + gcc -O2 -Wall -Wextra -Werror PASS."
+  },
+  {
+    "upstream": "FlashML-org/FreeVideo",
+    "fork": "drmysore/FreeVideo",
+    "base": "main",
+    "branch": "fix/scheduler-retry-envelope",
+    "issue": null,
+    "title": "fix(scheduler): restore task admission envelope on retry after idle fallback",
+    "body": "### Summary\nIn `freevideo_engine/gpu_scheduler.py`, `Scheduler.dispatch()` replaced `task.envelope` with `None` during idle-host fallback and never restored it on `finished(ok=False, retry=True)`, violating documented retry admission invariants.\n\n- Saves displaced `Envelope` in `self._fallback_envelopes[task.id]` and restores it on retry while cleaning up on completion/failure/cancellation.\n- Adds 6 CPU unit tests in `tests/test_gpu_scheduler.py` (3/4 failed before fix, 6/6 PASS after fix).",
+    "files_changed": [
+      "freevideo_engine/gpu_scheduler.py",
+      "tests/test_gpu_scheduler.py"
+    ],
+    "verification": "py_compile + pytest -v tests/test_gpu_scheduler.py (6/6 PASS)."
+  },
+  {
+    "upstream": "drumih/turbo-fieldfare",
+    "fork": "drmysore/turbo-fieldfare",
+    "base": "main",
+    "branch": "fix/tool-validation-error-wrapping",
+    "issue": null,
+    "title": "Fix double-wrapped error messages in tool schema and argument validation",
+    "body": "## Problem\nIn `Sources/TurboFieldfareServer/Core/OpenAIModels.swift`, `OpenAIRequestValidator.validateTool` and `validateMessages` wrapped `try?` inside `do { ... throw invalid(...) } catch { throw invalid(\"...: \\(error)\") }`, discarding the underlying error and returning a garbled Swift enum dump.\n\n## Change\n- Call `_ = try ...` directly so the underlying cause reaches `catch` cleanly.\n- Add 2 model-free regression tests in `Tests/TurboFieldfareServer/OpenAIValidationTests.swift`.\n\n## Verification\nAll repo static scripts (`check_swiftui_macros.rb`, `check_tracked_symlinks.rb`, `check_markdown_links.rb`) and JSON payload checks passed on Linux x86_64; macOS/Swift test command noted (`Scripts/test.sh --filter OpenAIValidationTests`).",
+    "files_changed": [
+      "Sources/TurboFieldfareServer/Core/OpenAIModels.swift",
+      "Tests/TurboFieldfareServer/OpenAIValidationTests.swift"
+    ],
+    "verification": "Repo static scripts + JSON payload validation + Swift 6.2 audit PASS (Swift compile/test requires macOS 26 / Apple Silicon)."
+  },
+  {
+    "upstream": "FareedKhan-dev/kimi-k3-in-c",
+    "fork": "drmysore/kimi-k3-in-c",
+    "base": "main",
+    "branch": "fix/packed-trunk-bind-validation",
+    "issue": null,
+    "title": "fix(trunk): validate packed layer dtypes/I8R sizes and clean up on open failure",
+    "body": "## Summary\nHardens packed-trunk loading (`src/io/k3_trunk.c`) and memory-buffer layer binding (`src/model/k3_bind.c`), with adversarial unit coverage in `tests/unit/test_trunk.c`:\n- Refuse mixed `BF16`/`I8R` or invalid narrow dtypes in `k3_bind_layer_mem()`.\n- Validate exact per-row `I8R` byte counts (`nb == rows * (4 + cols)`).\n- Reject unknown dtypes, unaligned sizes, and negative offsets/counts.\n- Fix leaks and missing error checks in `k3_trunk_open()` / `slurp()`.\n\n## Verification\nStrict C99 `-Werror`, ASan+LSan+UBSan (`detect_leaks=1`), `make portable`, `make test` (`ALL WEIGHTLESS TESTS PASSED`), and CMake `ctest`: all PASS.",
+    "files_changed": [
+      "src/model/k3_bind.c",
+      "src/io/k3_trunk.c",
+      "tests/unit/test_trunk.c"
+    ],
+    "verification": "Strict C99 -Werror + ASan/LSan/UBSan + make test (ALL WEIGHTLESS TESTS PASSED) + ctest PASS."
+  },
+  {
+    "upstream": "ai-dynamo/nixl",
+    "fork": "drmysore/nixl",
+    "base": "main",
+    "branch": "fix/issue-1792-duplicate-desc-deregister",
+    "issue": 1792,
+    "title": "core: resolve duplicate descriptors to distinct indices on deregister",
+    "body": "## Summary\nFixes #1792.\n\nResolves duplicate descriptors in `nixlLocalSection::remDescList` and `nixlRemoteSection::removeLocalData` to distinct sorted section indices before calling `deregisterMem` / `unloadMD`, eliminating double-free and metadata leaks, and skips duplicate index entries in `nixlSecDescList::remDescs()`.\n\n## Verification\nMeson/Ninja debug build (`-Werror=true`), `clang-format` clean, 4/4 new regression tests failed pre-fix and passed post-fix, full `meson test unit` suite: **357 PASSED, 0 FAILED**.",
+    "files_changed": [
+      "src/infra/nixl_memory_section.cpp",
+      "src/infra/nixl_descriptors.cpp",
+      "test/gtest/unit/agent/agent.cpp",
+      "test/gtest/unit/descriptors/sec_desc_list.cpp"
+    ],
+    "verification": "Meson -Werror=true + clang-format + 357/357 unit tests PASS."
+  },
+  {
+    "upstream": "jundot/omlx",
+    "fork": "drmysore/omlx",
+    "base": "main",
+    "branch": "fix/issue-6844-profile-clear-lora-adapter",
+    "issue": 6844,
+    "title": "fix(profiles): allow model profiles to explicitly clear lora_adapter",
+    "body": "## Summary\nFixes #6844.\n\nDefines `NULLABLE_MODEL_SPECIFIC_FIELDS = frozenset({\"lora_adapter\"})` in `omlx/model_profiles.py` so profiles preserve explicit `None`, clear active LoRA adapters on apply/exposed-profile merge, detect drift when an adapter is attached, and emit explicit `null` in both web (`dashboard.js`) and macOS (`ModelSettingsScreenVM.swift`) UIs.\n\n## Verification\n- 236 core/web pytest tests + 152 admin API pytest tests + 7 engine pool LoRA tests + 12/12 Node UI tests: ALL PASS (macOS Swift XCTest noted as untested on Linux).",
+    "files_changed": [
+      "omlx/model_profiles.py",
+      "omlx/admin/routes.py",
+      "apps/omlx-web/omlx_web/static/js/dashboard.js",
+      "apps/omlx-mac/Sources/AppView/ViewModels/ModelSettingsScreenVM.swift",
+      "tests/test_model_settings_profiles.py",
+      "tests/test_admin_profiles_api.py",
+      "tests/test_engine_pool.py",
+      "apps/omlx-web/tests/test_admin_model_settings_template.py",
+      "apps/omlx-mac/Tests/oMLXTests/ModelSettingsScreenVMTests.swift"
+    ],
+    "verification": "395 pytest tests + 12/12 Node UI tests PASS (macOS XCTest untested on Linux)."
+  },
+  {
+    "upstream": "Covex-Code/covex-neuron",
+    "fork": "drmysore/covex-neuron",
+    "base": "main",
+    "branch": "fix/encoder-cache-held-block-reclaim",
+    "issue": null,
+    "title": "fix(encoder_cache): clear tags on same-hash held reclaim and reclaim at deadline",
+    "body": "## Summary\nFixes held-block reclamation bugs in `EncoderCacheBlocks` (`vllm_neuron/vllm/worker/encoder_cache_blocks.py`):\n1. Clear `mm_hash_tags` on same-hash held-block reclamation in `allocate()` to preserve `0 = empty/unwritten` invariant.\n2. Run final `reclaim_held()` at deadline boundary in `_wait_and_reclaim()` before failing with `Encoder cache full`.\n3. Log `self.num_held_blocks` instead of `len(self._held_blocks)` in cache-pressure warning.\n\n## Verification\n5/5 new/updated unit tests + 41/41 benchmark unit tests + `scripts/cpu-tests.sh lint` + `ruff check`: ALL PASS.",
+    "files_changed": [
+      "vllm_neuron/vllm/worker/encoder_cache_blocks.py",
+      "test/unit/vllm/test_encoder_cache_blocks.py"
+    ],
+    "verification": "46/46 pytest tests + cpu-tests.sh lint + ruff check PASS."
+  },
+  {
+    "upstream": "sgl-project/SpecForge",
+    "fork": "drmysore/SpecForge",
+    "base": "main",
+    "branch": "fix/evaluator-zero-denom-and-fractional-loss",
+    "issue": null,
+    "title": "fix(eval): guard zero acceptance denominators and fractional loss denominators",
+    "body": "## Summary\nFixes two numerical bugs in `Evaluator.run` (`specforge/eval/evaluator.py`):\n1. Guard zero denominators in `acceptance_rate` and `ploss` via `_safe_ratio()` (preventing `0/0 -> NaN` poisoning across DP ranks).\n2. Stop clamping positive fractional denominators in `(0, 1)` to `1.0` in `eval/avg_loss` and `eval/per_position_acc`.\n\nAdded regression unit tests in `tests/test_runtime/test_evaluator_aggregation.py`.\n\n## Verification\n33 pytest tests + 33 subtests (incl. 2-process Gloo DP reduction) + `black --check` + `isort --check`: ALL PASS.",
+    "files_changed": [
+      "specforge/eval/evaluator.py",
+      "tests/test_runtime/test_evaluator_aggregation.py"
+    ],
+    "verification": "33 pytest tests + 33 subtests (incl. 2-process Gloo DP) + black + isort PASS."
+  },
+  {
+    "upstream": "lightseekorg/tokenspeed",
+    "fork": "drmysore/tokenspeed",
+    "base": "main",
+    "branch": "fix/numa-mempolicy-eperm-error",
+    "issue": 4292,
+    "title": "fix(runtime): explain CAP_SYS_NICE requirement on NUMA mempolicy EPERM",
+    "body": "## Summary\nFixes #4292.\n\nPreserves fail-fast `PermissionError` on `get_mempolicy`/`set_mempolicy` `EPERM` while adding actionable guidance naming `CAP_SYS_NICE`, container seccomp profile, target NUMA node, and `docker run --cap-add SYS_NICE` in `host_allocation.py`, docs, and unit tests.\n\n## Verification\n20 pytest tests + real libnuma round-trip + `black --check` + `isort --check`: ALL PASS.",
+    "files_changed": [
+      "python/tokenspeed/runtime/cache/host_allocation.py",
+      "test/runtime/test_host_allocation.py",
+      "docs/configuration/scheduler-memory.md",
+      "docs/guides/getting-started.md"
+    ],
+    "verification": "20 pytest tests + real libnuma check + black/isort PASS."
+  },
+  {
+    "upstream": "deepseek-ai/DeepInfer",
+    "fork": "drmysore/DeepInfer",
+    "base": "main",
+    "branch": "fix/shm-broadcast-init-cleanup",
+    "issue": null,
+    "title": "fix(shm_broadcast): unlink newly created shm segment on init failure",
+    "body": "## Summary\nIn `ShmBroadcast::ShmBroadcast` (`csrc/shm_broadcast.cpp`), rank 0 previously leaked `/dev/shm/<name>` if `ftruncate`/`fstat`/size check/`mmap` threw after `shm_open(O_CREAT|O_EXCL)`, blocking restarts with `EEXIST`.\n\n- Added RAII `UnlinkOnError` guard for rank 0 and `off_t` overflow validation before `shm_open`.\n- Added 4 unit tests in `tests/distributed/test_shm_broadcast.py`.\n\n## Verification\nCompiled with `g++ -O2 -std=c++20 -Wall -Wextra -Werror`, 4/4 pytest tests + 2-process 128 KiB wrap-around send/recv + `ruff` + `clang-format`: ALL PASS.",
+    "files_changed": [
+      "csrc/shm_broadcast.cpp",
+      "tests/distributed/test_shm_broadcast.py"
+    ],
+    "verification": "g++ -std=c++20 -Werror pybind11 build + 4/4 pytest + 2-process shm round-trip + ruff/clang-format PASS."
+  },
+  {
+    "upstream": "kvcache-ai/Mooncake",
+    "fork": "drmysore/Mooncake",
+    "base": "main",
+    "branch": "fix/issue-6105-tent-rdma-hugetlb-subview",
+    "issue": 6105,
+    "title": "[Bugfix][TENT] Retry HugeTLB sub-view registration widened on EINVAL",
+    "body": "## Summary\nFixes #6105.\n\nPorts classic RDMA HugeTLB sub-view registration handling (#5215) to TENT's RDMA transport (`context.h`, `context.cpp`): detects host VMA backing page size, preserves narrow-first registration, widens to enclosing huge-page boundaries only on `EINVAL`, tracks live HugeTLB MR ranges to reject overlaps and prevent ABA, and adds 9 GTest cases in `rdma_transport_test.cpp`.\n\n## Verification\nCompiled with `g++ -std=c++20 -Wall -Wextra` (0 warnings), ran 9 new GTest cases \u00d7 5 iterations (45/45 PASS), `clang-format-diff` clean.",
+    "files_changed": [
+      "mooncake-transfer-engine/tent/include/tent/transport/rdma/context.h",
+      "mooncake-transfer-engine/tent/src/transport/rdma/context.cpp",
+      "mooncake-transfer-engine/tent/tests/rdma_transport_test.cpp"
+    ],
+    "verification": "g++ -std=c++20 -Wall -Wextra + 9 GTest cases x5 (45/45 PASS) + clang-format clean."
+  },
+  {
+    "upstream": "0xShug0/audio.cpp",
+    "fork": "drmysore/audio.cpp",
+    "base": "main",
+    "branch": "fix/safetensors-header-bounds",
+    "issue": null,
+    "title": "fix(safetensors): bound header length before allocating header buffer",
+    "body": "## Summary\n`load_safetensors_index()` (`src/framework/io/safetensors.cpp`) previously allocated `std::string(header_len, '\\0')` without upper-bound or file-size validation, risking `std::length_error`/`std::bad_alloc` OOM on malformed/truncated `.safetensors` files.\n\n- Decodes `header_len` explicitly as little-endian, rejects empty headers and headers > 100 MB (`kMaxHeaderBytes`) or exceeding actual remaining file size.\n- Adds CPU unit tests in `tests/unittests/test_safetensors_header_bounds.cpp` registered in `cmake/tests/unit.cmake`.\n\n## Verification\nAll 3 safetensors unit tests PASS under `g++ -std=c++17 -Wall -Wextra -Werror -Wpedantic -fsanitize=address,undefined` + all 12 bundled `.safetensors` assets load cleanly.",
+    "files_changed": [
+      "src/framework/io/safetensors.cpp",
+      "cmake/tests/unit.cmake",
+      "tests/unittests/test_safetensors_header_bounds.cpp"
+    ],
+    "verification": "3 safetensors C++ unit tests PASS under -Werror -Wpedantic ASan/UBSan + all 12 bundled assets load cleanly."
+  },
+  {
+    "upstream": "FlashML-org/FreeToken",
+    "fork": "drmysore/FreeToken",
+    "base": "main",
+    "branch": "fix/gpt-oss-harmony-tool-block-leak",
+    "issue": 709,
+    "title": "fix(server): prevent gpt-oss Harmony tool blocks from leaking into content",
+    "body": "Fixes #709.\n\nPrevents raw gpt-oss Harmony `commentary to=functions.*` tool-call blocks from leaking into `message.content` both when non-streaming tool calls are truncated by `max_tokens` and when `tool_choice: \"none\"` (or no tools) disables tool parsing.\n\n## Verification\nCPU pytest: `tests/server/` (732 passed) + `tests/tokenizer/` (230 passed) = **962 passed**, including 7 new regression tests.",
+    "files_changed": [
+      "python/freetoken/server/function_call_parser.py",
+      "python/freetoken/server/generation.py",
+      "python/freetoken/server/reasoning_parser.py",
+      "tests/server/test_function_call_parser.py",
+      "tests/server/test_openai_api.py",
+      "tests/server/test_reasoning_parser_all_models.py"
+    ],
+    "verification": "962 pytest tests PASS (732 server + 230 tokenizer)."
+  },
+  {
+    "upstream": "mizorewww/laya-mlx",
+    "fork": "drmysore/laya-mlx",
+    "base": "main",
+    "branch": "fix/prefix-cache-key-and-capacity",
+    "issue": null,
+    "title": "fix(prepared): validate PrefixCache capacity, key by tokenizer identity, and preserve token windows",
+    "body": "## Summary\nFixes four edge-case defects in `PrefixCache` (`laya_mlx/prepared.py`):\n1. Validates positive integer capacity (preventing `KeyError` on negative capacity) and guards eviction loop.\n2. Keys by `id(tok)` with strong tokenizer reference on `PreparedQuestion` (fixing unhashable tokenizers and equal-comparing collisions).\n3. Normalizes `str(q[\"ins\"])` and materializes `tuple(option_order)` once.\n4. Preserves `_TokenWindow` token IDs via `_state_token_ids(tok, state)`.\n\n## Verification\n16 new tests + 44 total pytest + 30 upstream-sync tests + `ruff check` + `ruff format --check` + `compileall`: ALL PASS.",
+    "files_changed": [
+      "laya_mlx/prepared.py",
+      "tests/test_prefix_cache.py"
+    ],
+    "verification": "44 pytest + 30 upstream-sync tests + ruff check/format + compileall PASS."
+  },
+  {
+    "upstream": "ashhart/TensorFold",
+    "fork": "drmysore/TensorFold",
+    "base": "main",
+    "branch": "fix/nemochonk-moe-compact-env-rule",
+    "issue": 11222,
+    "title": "fix(platform): register TF_NEMOCHONK_MOE_COMPACT strict environment rule",
+    "body": "Fixes #11222.\n\nRegisters `TF_NEMOCHONK_MOE_COMPACT` (`.scope = .metal`, `.kind = .flag`) in `zig/src/platform/environment_nemochonk.zig` so `nemochonk_metal.zig` no longer panics at startup with `unregistered strict environment parser`, adds unit tests in `environment_nemochonk_test.zig`, and updates `docs/environment.md`.\n\n## Verification\nZig 0.17.0 on Linux x86_64: `zig build test-environment-host` (213/213 PASS), `test-gradient-serving` PASS, `zig fmt --check` PASS, `env_names.py` (1171 vars, 0 problems), `lean_check.py` clean.",
+    "files_changed": [
+      "zig/src/platform/environment_nemochonk.zig",
+      "zig/src/platform/environment_nemochonk_test.zig",
+      "docs/environment.md"
+    ],
+    "verification": "Zig 0.17.0: 213/213 env tests + gradient-serving + zig fmt + env_names.py + lean_check.py PASS."
+  },
+  {
+    "upstream": "jesdga95/basalt",
+    "fork": "drmysore/basalt",
+    "base": "main",
+    "branch": "fix/sampling-validate-bypass",
+    "issue": null,
+    "title": "serve: keep relax and logprobs checks active with narrow-path samplers",
+    "body": "## Summary\nFixes an `else if` control-flow bypass in `src/program/serve/request_parse.cpp` (`Request::parse`) where combining `--more-samplers on` narrow-path options (`tfs`, `typ`, `top_a`, `xtc_p`, `dyna_*`, `sm_f`) with a valid narrow `top_k` (`1..64`) skipped `req_relax` and `req_logprobs` bounds validation.\n\n- Extracts CUDA-free `validate_request_sampling` into `src/program/serve/sampling_validate.hpp`.\n- Adds CPU unit tests in `tests/program/sampling_validate_test.cpp` registered in `cmake/tests_host.cmake`.\n\n## Verification\nCompiled and passed under both `g++` and `clang++` (`-std=c++20 -Wall -Wextra -Werror`), plus all 5 repo checks (`check_file_lines`, `check_stderr_logging`, `check_platform_boundary`, `check_cu_includes`, `check_model_layering`).",
+    "files_changed": [
+      "src/program/serve/sampling_validate.hpp",
+      "src/program/serve/request_parse.cpp",
+      "tests/program/sampling_validate_test.cpp",
+      "cmake/tests_host.cmake"
+    ],
+    "verification": "g++ & clang++ (-std=c++20 -Werror) + logprobs_test + all 5 repo hygiene checks PASS."
+  },
+  {
+    "upstream": "incoai/splash",
+    "fork": "drmysore/splash",
+    "base": "main",
+    "branch": "fix/sparse-kv-memory-overflow",
+    "issue": null,
+    "title": "Prevent uint64 overflow and extent truncation for --sparse-kv-memory",
+    "body": "## Summary\nFixes two integer wraparound bugs and one refusal-message rounding bug in `--sparse-kv-memory`:\n1. Clamps `KvBlockCache::targetExtents` to `UINT32_MAX / extentPages` so targets >= 2^32 extents don't wrap modulo 2^32.\n2. Uses checked addition in `StreamedMemoryPlan.cpp` (`planParts`) so targets near `UINT64_MAX` cannot bypass budget checks.\n3. Rounds `spill.hotFloorBytes` up to whole MiB in below-floor refusal messages.\n\n## Verification\n`g++ -std=c++20 -O2 -Wall -Wextra -Werror`, `engine_memory_plan_test` (with UBSan), `memory_audit_test`, and `check_architecture.py` (37315/37316): ALL PASS (macOS/Metal targets untested on Linux).",
+    "files_changed": [
+      "runtime/model/KvBlockCache.hpp",
+      "runtime/engine/StreamedMemoryPlan.cpp",
+      "dev/tests/engine/engine_memory_plan_test.cpp"
+    ],
+    "verification": "g++ -std=c++20 -Werror + engine_memory_plan_test (UBSan) + memory_audit_test + check_architecture.py PASS."
+  }
+]
