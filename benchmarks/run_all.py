@@ -17,6 +17,7 @@ import torch.nn.functional as F
 from inference_frontier import (
     MLAAttention,
     TierConfig,
+    benchmark_fusion_suite,
     benchmark_kv_compression,
     compare_fp4_formats,
     dequantize_nvfp4,
@@ -155,6 +156,7 @@ def main() -> None:
     mla_bytes = mla.kv_cache_bytes(seq_len=4096, n_layers=32, dtype_bytes=2)
     evict_res = eval_eviction_recall(seq_len=128, budget=32, needle_pos=24, seed=0)
     kv_comp_rows = benchmark_kv_compression(context_lengths=(8192, 32768, 131072), seed=0)
+    fusion_rows = benchmark_fusion_suite(seed=0)
 
     paged_table_lines = "\n".join(
         f"| `{r.kv_format.upper()}` | {r.bytes_per_token} | {r.prefix_hit_rate*100:.1f}% | "
@@ -168,6 +170,12 @@ def main() -> None:
         f"{r['kv_mb_32768']:.1f} | {r['kv_mb_131072']:.1f} | {r['cosine_similarity']:.5f} | "
         f"{r['max_logit_error']:.4f} | {r['rdma_ms_131072']:.2f} |"
         for r in kv_comp_rows
+    )
+
+    fusion_lines = "\n".join(
+        f"| **{r.operator}** | `{r.max_abs_diff:.2e}` | {r.unfused_hbm_mb:.1f} | "
+        f"**{r.fused_hbm_mb:.1f}** | **{r.hbm_traffic_reduction:.2f}×** |"
+        for r in fusion_rows
     )
 
     md = f"""# Reproducible CPU Benchmark Results
@@ -245,6 +253,12 @@ Workload: {len(reqs)} multi-turn agent requests (synthetic default or `--trace` 
 | **Sink + Heavy-Hitter (`sink_h2o`)** | **Yes** | **{evict_res['sink_h2o']['cosine_similarity']:.4f}** | **{evict_res['sink_h2o']['needle_cosine_similarity']:.4f}** | **{evict_res['sink_h2o']['l2_error']:.4f}** |
 | Sink + Recent (`sink_recent`) | No | {evict_res['sink_recent']['cosine_similarity']:.4f} | {evict_res['sink_recent']['needle_cosine_similarity']:.4f} | {evict_res['sink_recent']['l2_error']:.4f} |
 | FIFO (`fifo`) | No | {evict_res['fifo']['cosine_similarity']:.4f} | {evict_res['fifo']['needle_cosine_similarity']:.4f} | {evict_res['fifo']['l2_error']:.4f} |
+
+## 6. Kernel Fusion & HBM Memory-Bandwidth Reduction (`fused_ops.py`)
+
+| Fused Operator | Max Abs Diff vs. Unfused | Unfused HBM (MB) | Fused HBM (MB) | HBM Traffic Reduction |
+|---|---:|---:|---:|---:|
+{fusion_lines}
 """
     if not args.no_write:
         out = Path(__file__).resolve().parent.parent / "RESULTS.md"

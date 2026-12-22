@@ -77,6 +77,15 @@ from inference_frontier.trace_loader import (
     load_moe_trace,
     load_serving_trace,
 )
+from inference_frontier.fused_ops import (
+    FusedSwiGLUMLP,
+    FusionBenchmarkRow,
+    benchmark_fusion_suite,
+    fused_moe_dispatch_combine,
+    fused_online_softmax_attention,
+    fused_rmsnorm_residual_quant,
+    unfused_rmsnorm_residual_quant,
+)
 from inference_frontier.triton_nvfp4 import (
     HAS_TRITON,
     nvfp4_gemv,
@@ -137,4 +146,11 @@ __all__ = [
     "simulate_serving",
     "load_serving_trace",
     "load_moe_trace",
+    "FusedSwiGLUMLP",
+    "FusionBenchmarkRow",
+    "fused_rmsnorm_residual_quant",
+    "unfused_rmsnorm_residual_quant",
+    "fused_online_softmax_attention",
+    "fused_moe_dispatch_combine",
+    "benchmark_fusion_suite",
 ]

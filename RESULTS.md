@@ -79,3 +79,12 @@ Workload: 64 multi-turn agent requests (synthetic default or `--trace` replay).
 | **Sink + Heavy-Hitter (`sink_h2o`)** | **Yes** | **0.9996** | **1.0000** | **0.0891** |
 | Sink + Recent (`sink_recent`) | No | 0.0746 | 0.0719 | 0.9225 |
 | FIFO (`fifo`) | No | 0.1759 | 0.1732 | 0.8951 |
+
+## 6. Kernel Fusion & HBM Memory-Bandwidth Reduction (`fused_ops.py`)
+
+| Fused Operator | Max Abs Diff vs. Unfused | Unfused HBM (MB) | Fused HBM (MB) | HBM Traffic Reduction |
+|---|---:|---:|---:|---:|
+| **Residual + RMSNorm + FP8 Quant** | `0.00e+00` | 218.1 | **117.4** | **1.86×** |
+| **Fused SwiGLU (Packed Gate+Up)** | `0.00e+00` | 675.3 | **247.5** | **2.73×** |
+| **Tiled Online-Softmax Attn (Flash)** | `3.58e-07` | 2281.7 | **134.2** | **17.00×** |
+| **Fused MoE Top-K Dispatch+Combine** | `4.77e-07` | 201.3 | **100.7** | **2.00×** |

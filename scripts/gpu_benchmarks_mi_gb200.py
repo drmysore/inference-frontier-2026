@@ -23,9 +23,11 @@ from inference_frontier import (
     HAS_TRITON,
     MLAAttention,
     dequantize_nvfp4,
+    fused_rmsnorm_residual_quant,
     nvfp4_gemv,
     pack_nvfp4_linear_weight,
     quantize_nvfp4,
+    unfused_rmsnorm_residual_quant,
 )
 
 
@@ -112,6 +114,13 @@ def main() -> None:
     with torch.no_grad():
         dflash_ms = bench_cuda_fn(lambda: drafter(d_toks, t_ctx), warmup=5, iters=30)
 
+    # 4. Fused vs. Unfused Residual + RMSNorm (Triton GPU kernel when available)
+    rn_x = torch.randn((512, args.k), device=device, dtype=w_fp16.dtype)
+    rn_res = torch.randn((512, args.k), device=device, dtype=w_fp16.dtype)
+    rn_w = torch.ones((args.k,), device=device, dtype=w_fp16.dtype)
+    fused_rn_ms = bench_cuda_fn(lambda: fused_rmsnorm_residual_quant(rn_x, rn_res, rn_w, quant="none"), warmup=5, iters=30)
+    unfused_rn_ms = bench_cuda_fn(lambda: unfused_rmsnorm_residual_quant(rn_x, rn_res, rn_w, quant="none"), warmup=5, iters=30)
+
     report = {
         "accelerator": accel,
         "gemv_shape": [args.n, args.k],
@@ -123,6 +132,8 @@ def main() -> None:
         "mla_absorbed_ms": round(mla_abs_ms, 4),
         "mla_decompressed_ms": round(mla_dec_ms, 4),
         "dflash_block8_ms": round(dflash_ms, 4),
+        "fused_add_rmsnorm_ms": round(fused_rn_ms, 4),
+        "unfused_add_rmsnorm_ms": round(unfused_rn_ms, 4),
     }
     print(json.dumps(report, indent=2))
     if args.json_out:

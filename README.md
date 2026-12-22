@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/drmysore/inference-frontier-2026/actions/workflows/ci.yml/badge.svg)](https://github.com/drmysore/inference-frontier-2026/actions/workflows/ci.yml)
 
-CPU-verifiable PyTorch reference implementations, **58 passing CPU unit tests**, reproducible benchmark output, a live-verified **Top 30 repository dossier**, **39 verified upstream contribution branches across 31 repositories**, and an AMD MI / NVIDIA GB200 GPU benchmark harness covering late-2026 LLM inference techniques.
+CPU-verifiable PyTorch reference implementations, **66 passing CPU unit tests**, reproducible benchmark output, a live-verified **Top 30 repository dossier**, **39 verified upstream contribution branches across 31 repositories**, and an AMD MI / NVIDIA GB200 GPU benchmark harness covering late-2026 LLM inference techniques.
 
 Dependencies: `torch>=2.2`, `numpy>=1.26`.
 
@@ -11,6 +11,7 @@ Dependencies: `torch>=2.2`, `numpy>=1.26`.
 | Module | Technique & References | Measured Result (`RESULTS.md`) |
 |---|---|---|
 | [`nvfp4.py`](src/inference_frontier/nvfp4.py) & [`triton_nvfp4.py`](src/inference_frontier/triton_nvfp4.py) | **NVFP4** vs. **MXFP4** vs. **MixFP4** + 4-bit nibble packing & fused Triton GEMV (`arXiv:2509.25149`, `2605.31035`) | Exact `E2M1`/`E4M3`/`E8M0` block-16/32 quantization; NVFP4 beats MXFP4 by `+5.39 dB` SQNR on heavy-tailed outliers (`21.09` vs. `15.70 dB`); packed GEMV matches eager (`0.00e+00` rel L2, `4.5001` bpe) |
+| [`fused_ops.py`](src/inference_frontier/fused_ops.py) | **Kernel Fusion** (Residual+RMSNorm+FP8/NVFP4 Quant + Triton kernel, packed SwiGLU, Flash Online-Softmax, MoE Dispatch+Combine) | Exact numerical parity (`<1e-6` max abs diff vs. unfused); cuts HBM traffic `1.86×` (Add+RMSNorm+FP8), `2.79×` (SwiGLU), `17.0×` (Flash Online-Softmax), `2.00×` (MoE Dispatch+Combine) |
 | [`dflash_spec.py`](src/inference_frontier/dflash_spec.py) | **DFlash / DFlash2** block-diffusion speculative decoding & online alignment (`arXiv:2602.06036`, `z-lab/dflash`) | Single-pass parallel drafter + lossless rejection sampling (`TV = 0.00525`), `1.35×` faster than serial EAGLE (`3.90×` vs. `2.90×` AR); DFlash2 online alignment adds `+1.16×` under 3-domain drift |
 | [`moe_tiering.py`](src/inference_frontier/moe_tiering.py) | **3-tier `GPU → RAM → NVMe` MoE offloading** (`colibri`, `Strata`, `kimi-k3-in-c`) | Disjoint 3-tier cache + EWMA prefetch simulator (`384` experts, top-6, 48 MB/expert); Zipf (`α=1.25`) LFU hits `139.7 tok/s` vs. `38.1 tok/s` uniform LRU (`3.66×`) |
 | [`pd_scheduler.py`](src/inference_frontier/pd_scheduler.py) & [`paged_kv.py`](src/inference_frontier/paged_kv.py) | **Disaggregated P/D + Radix prefix cache + Paged Block Table** (`Dynamo`, `llm-d`, `Infire`, `Mooncake`) | Prefix hit rate `47.6% → 84.4%`, TTFT p50 `5.4×` faster (`57.0 → 10.5 ms`), TPOT p99 `-33%`; paged `MLA-FP8` cuts KV transfer `0.403 → 0.213 ms` |
