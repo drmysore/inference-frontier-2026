@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/drmysore/inference-frontier-2026/actions/workflows/ci.yml/badge.svg)](https://github.com/drmysore/inference-frontier-2026/actions/workflows/ci.yml)
 
-CPU-verifiable PyTorch reference implementations, **52 passing CPU unit tests**, reproducible benchmark output, and a live-verified **Top 30 repository dossier** covering late-2026 LLM inference techniques.
+CPU-verifiable PyTorch reference implementations, **66 passing CPU unit tests**, reproducible benchmark output, and a live-verified **Top 30 repository dossier** covering late-2026 LLM inference techniques.
 
 Dependencies: `torch>=2.2`, `numpy>=1.26`.
 
@@ -16,6 +16,7 @@ Dependencies: `torch>=2.2`, `numpy>=1.26`.
 | [`pd_scheduler.py`](src/inference_frontier/pd_scheduler.py) | **Disaggregated P/D + Radix prefix cache + KV-aware routing** (`Dynamo`, `llm-d`, `Infire`, `Mooncake`) | Prefix hit rate `47.6% → 84.4%`, TTFT p50 `5.4×` faster (`57.0 → 10.5 ms`), TTFT p99 `3.6×` faster (`212.7 → 59.1 ms`), TPOT p99 `-33%` (`31.6 → 21.2 ms`) |
 | [`mla_kv.py`](src/inference_frontier/mla_kv.py) | **Multi-head Latent Attention (MLA)** compressed KV cache (`FlashMLA` style) | `8.0×` KV compression (`87.5%` saved); absorbed vs. decompressed max diff `1.64e-07` |
 | [`kv_eviction.py`](src/inference_frontier/kv_eviction.py) | **KV-cache eviction** (`fifo`, `sink_recent`, `sink_h2o`) | `sink_h2o` retains distant needle (`0.9996` cosine sim) vs. `0.1759` (`fifo`) and `0.0746` (`sink_recent`) |
+| [`hw_sim.py`](src/inference_frontier/hw_sim.py) | **Analytical roofline simulator** (GB200, MI355X, H200, M4 Max, RTX 12GB+NVMe) | All 30 repos simulated with explicit HBM-offload & fallback modeling *(analytical simulation only, NOT physical GPU measurements)* |
 
 ## Docs & Dossier
 

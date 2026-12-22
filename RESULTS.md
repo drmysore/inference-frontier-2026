@@ -48,3 +48,40 @@ Workload: 64 multi-turn agent requests across 8 sessions (16 rps, 1536 base prom
 | **Sink + Heavy-Hitter (`sink_h2o`)** | **Yes** | **0.9996** | **1.0000** | **0.0891** |
 | Sink + Recent (`sink_recent`) | No | 0.0746 | 0.0719 | 0.9225 |
 | FIFO (`fifo`) | No | 0.1759 | 0.1732 | 0.8951 |
+
+## 6. Analytical Roofline Simulation: All 30 Repos (GB200 vs. MI355X vs. H200 vs. M4 Max vs. RTX 12GB+NVMe)
+
+> **Note:** Every value in this section is an **analytical roofline / queueing simulation** computed from approximate published specs (`src/inference_frontier/hw_sim.py`), **NOT** physical GPU, Apple Silicon, or NVMe measurements. Units are aggregate decode `tok/s`; `*` indicates memory offload beyond HBM/VRAM. Both GB200 and MI355X share ~8 TB/s HBM3e bandwidth, so memory-bound models that fit in 192 GB HBM tie; on `DSv4.1-763B/fp8`, MI355X's 288 GB HBM3e reduces host-RAM offload penalty.
+
+| # | Repo | Axis | Model / Precision | GB200 | MI355X | H200 | M4 Max 128GB | RTX 12GB+NVMe |
+|---:|---|---|---|---:|---:|---:|---:|---:|
+| 1 | `Niko1221/Strata` | `moe_tiering` | DSv4.1-763B/fp4 (B=1) | 117.4* | 105.8* | 94.7* | 2.0* | 2.3* |
+| 2 | `JustVugg/colibri` | `moe_tiering` | DSv4.1-763B/fp4 (B=1) | 103.1* | 92.6* | 83.8* | 1.7* | 2.0* |
+| 3 | `deepseek-ai/DeepInfer` | `kernel` | DSv4.1-763B/fp8 (B=32) | 140.3* | 883.3* | 101.3* | 11.9* | 10.9* |
+| 4 | `jundot/omlx` | `kv_cache` | Q3-32B/fp4 (B=4) | 1140.2 | 1140.2 | 684.1 | 77.8 | 22.4* |
+| 5 | `antirez/ds4` | `runtime` | DSv4.1-763B/fp4 (B=1) | 59.5* | 53.1* | 49.7* | 0.9* | 1.1* |
+| 6 | `magnitudedev/magnitude` | `moe_tiering` | DSv4.1-763B/fp4 (B=1) | 91.9* | 82.4* | 75.2* | 1.5* | 1.8* |
+| 7 | `FlashML-org/FreeToken` | `moe_tiering` | L3-70B/fp4 (B=1) | 159.8 | 159.8 | 95.9 | 10.9 | 2.1* |
+| 8 | `FareedKhan-dev/kimi-k3-in-c` | `moe_tiering` | KimiK3-2.8T/fp4 (B=1) | 0.8* | 0.9* | 0.7* | 0.3* | 0.3* |
+| 9 | `jesdga95/basalt` | `quantization` | L3-70B/fp4 (B=8) | 998.0 | 998.0 | 598.8 | 68.1 | 13.1* |
+| 10 | `drumih/turbo-fieldfare` | `quantization` | Q3-32B/fp4 (B=1) | 341.9 | 341.9 | 205.1 | 23.3 | 7.4* |
+| 11 | `mizorewww/laya-mlx` | `runtime` | Q3-32B/bf16 (B=1) | 97.4 | 97.4 | 58.4 | 6.6 | 1.2* |
+| 12 | `FlashML-org/FreeVideo` | `moe_tiering` | Q3-32B/fp4 (B=1) | 341.9 | 341.9 | 205.1 | 23.3 | 6.4* |
+| 13 | `0xShug0/audio.cpp` | `runtime` | Q3-32B/fp8 (B=1) | 194.3 | 194.3 | 116.6 | 13.3 | 2.8* |
+| 14 | `incoai/splash` | `kernel` | Q3-32B/fp4 (B=1) | 341.9 | 341.9 | 205.1 | 23.3 | 7.4* |
+| 15 | `Covex-Code/covex-neuron` | `kernel` | L3-70B/fp8 (B=16) | 868.2 | 868.2 | 520.9 | 59.3 | 5.6* |
+| 16 | `lightseekorg/tokenspeed` | `runtime` | L3-70B/fp8 (B=16) | 1259.0 | 1259.0 | 755.4 | 85.9 | 8.1* |
+| 17 | `ashhart/TensorFold` | `runtime` | Q3-32B/fp8 (B=1) | 192.0 | 192.0 | 115.2 | 13.1 | 2.8* |
+| 18 | `cloudflareresearch/infire` | `pd_disagg` | L3-70B/fp8 (B=16) | 1112.1 | 1112.1 | 667.3 | 75.9 | 4.1* |
+| 19 | `z-lab/dflash` | `speculative` | L3-70B/fp8 (B=4) | 1121.7 | 1121.7 | 673.0 | 76.6 | 13.0* |
+| 20 | `sgl-project/SpecForge` | `speculative` | Q3-32B/fp8 (B=8) | 3193.9 | 3193.9 | 1916.4 | 218.0 | 43.9* |
+| 21 | `ai-dynamo/dynamo` | `pd_disagg` | L3-70B/fp4 (B=32) | 3347.1 | 3347.1 | 2008.3 | 213.2 | 40.1* |
+| 22 | `llm-d/llm-d` | `pd_disagg` | L3-70B/fp8 (B=32) | 1803.6 | 1803.6 | 1082.2 | 123.1 | 4.1* |
+| 23 | `kvcache-ai/Mooncake` | `pd_disagg` | DSv4.1-763B/fp8 (B=16) | 62.0* | 396.1* | 44.9* | 5.3* | 4.9* |
+| 24 | `LMCache/LMCache` | `kv_cache` | L3-70B/fp8 (B=16) | 767.0 | 767.0 | 460.2 | 52.3 | 2.8* |
+| 25 | `ai-dynamo/nixl` | `pd_disagg` | L3-70B/fp8 (B=32) | 1803.6 | 1803.6 | 1082.2 | 123.1 | 4.1* |
+| 26 | `ggml-org/llama.cpp` | `quantization` | Q3-32B/fp4 (B=1) | 341.9 | 341.9 | 205.1 | 23.3 | 7.4* |
+| 27 | `vllm-project/vllm` | `runtime` | L3-70B/fp8 (B=32) | 1152.5 | 1152.5 | 691.5 | 78.7 | 4.3* |
+| 28 | `sgl-project/sglang` | `runtime` | L3-70B/fp8 (B=32) | 2535.4 | 2535.4 | 1521.3 | 173.0 | 9.4* |
+| 29 | `flashinfer-ai/flashinfer` | `kernel` | L3-70B/fp4 (B=32) | 1734.2 | 1734.2 | 1040.5 | 110.5 | 20.8* |
+| 30 | `deepseek-ai/FlashMLA` | `kv_cache` | DSv4.1-763B/fp8 (B=16) | 42.8* | 273.2* | 31.0* | 3.7* | 3.4* |
