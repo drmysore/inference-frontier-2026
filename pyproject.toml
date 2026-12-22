@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "inference-frontier-2026"
+version = "0.1.0"
+description = "CPU-verifiable reference implementations & benchmarks of post-mid-2026 LLM inference techniques: NVFP4/MXFP4/MixFP4, DFlash block-diffusion speculative decoding, GPU/RAM/NVMe MoE expert tiering, and disaggregated P/D radix-prefix serving."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "torch>=2.2",
+    "numpy>=1.26",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
