@@ -38,6 +38,14 @@ from inference_frontier.nvfp4 import (
     quantize_nvfp4,
     quantize_to_codebook,
 )
+from inference_frontier.kv_eviction import (
+    evict_kv_cache,
+    eval_eviction_recall,
+)
+from inference_frontier.mla_kv import (
+    MLAAttention,
+    apply_rope,
+)
 from inference_frontier.pd_scheduler import (
     RadixPrefixCache,
     Request,
@@ -72,6 +80,10 @@ __all__ = [
     "generate_zipf_moe_trace",
     "generate_uniform_moe_trace",
     "simulate_moe_tiering",
+    "MLAAttention",
+    "apply_rope",
+    "evict_kv_cache",
+    "eval_eviction_recall",
     "RadixPrefixCache",
     "Request",
     "ServingResult",
