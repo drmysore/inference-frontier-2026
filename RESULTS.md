@@ -38,3 +38,13 @@ Workload: 64 multi-turn agent requests across 8 sessions (16 rps, 1536 base prom
 |---|---:|---:|---:|---:|---:|---:|
 | **Disagg KV-Aware (`2P+2D`)** | **84.4%** | **10.45** | **59.06** | **21.19** | **765.9** | 4.14 |
 | Colocated Round-Robin (`4`) | 47.6% | 57.03 | 212.67 | 31.60 | 764.2 | 0.00 |
+
+## 5. Multi-head Latent Attention (`MLA`) & Streaming KV Eviction (`H2O` / Attention Sinks)
+
+- **MLA (`kv_lora_rank=32`, `qk_rope=8`, 8 heads, 32 layers, seq=4096, fp16):** `83.9 MB` (MHA) → **`10.5 MB`** (MLA), **`8.0×`** compression (`87.5%` saved); absorbed vs. decompressed max abs diff **`1.64e-07`**.
+
+| Eviction Policy (`seq=128`, `budget=32`, `needle=24`) | Needle Retained | Output Cosine Sim | Needle Cosine Sim | L2 Error |
+|---|---|---:|---:|---:|
+| **Sink + Heavy-Hitter (`sink_h2o`)** | **Yes** | **0.9996** | **1.0000** | **0.0891** |
+| Sink + Recent (`sink_recent`) | No | 0.0746 | 0.0719 | 0.9225 |
+| FIFO (`fifo`) | No | 0.1759 | 0.1732 | 0.8951 |

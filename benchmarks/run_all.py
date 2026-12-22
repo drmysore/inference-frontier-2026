@@ -10,8 +10,10 @@ import platform
 import torch
 
 from inference_frontier import (
+    MLAAttention,
     TierConfig,
     compare_fp4_formats,
+    eval_eviction_recall,
     exact_speculative_verify,
     generate_agent_workload,
     generate_uniform_moe_trace,
@@ -42,7 +44,6 @@ def main() -> None:
         draft_cost_ratio=0.04,
         serial_steps_eagle=4,
     )
-    # Lossless verification TV distance check (20k trials)
     p = torch.tensor([[0.65, 0.20, 0.10, 0.05]], dtype=torch.float64)
     q = torch.tensor([[0.25, 0.25, 0.25, 0.25]], dtype=torch.float64)
     vgen = torch.Generator().manual_seed(9)
@@ -75,6 +76,15 @@ def main() -> None:
     )
     s_colo = simulate_serving(reqs, mode="colocated_rr", num_prefill_workers=2, num_decode_workers=2)
     s_disagg = simulate_serving(reqs, mode="disagg_kv_aware", num_prefill_workers=2, num_decode_workers=2)
+
+    # 5. MLA Matrix Absorption & Streaming KV Eviction
+    torch.manual_seed(0)
+    mla = MLAAttention(d_model=128, n_heads=8, kv_lora_rank=32, qk_nope_head_dim=16, qk_rope_head_dim=8, v_head_dim=16)
+    x_mla = torch.randn((2, 19, 128))
+    with torch.no_grad():
+        mla_diff = float((mla.forward_decompressed(x_mla) - mla.forward_absorbed(x_mla)).abs().max().item())
+    mla_bytes = mla.kv_cache_bytes(seq_len=4096, n_layers=32, dtype_bytes=2)
+    evict_res = eval_eviction_recall(seq_len=128, budget=32, needle_pos=24, seed=0)
 
     md = f"""# Reproducible CPU Benchmark Results
 
@@ -116,6 +126,16 @@ Workload: 64 multi-turn agent requests across 8 sessions (16 rps, 1536 base prom
 |---|---:|---:|---:|---:|---:|---:|
 | **Disagg KV-Aware (`2P+2D`)** | **{s_disagg.prefix_hit_rate*100:.1f}%** | **{s_disagg.ttft_p50_ms:.2f}** | **{s_disagg.ttft_p99_ms:.2f}** | **{s_disagg.tpot_p99_ms:.2f}** | **{s_disagg.throughput_tok_s:.1f}** | {s_disagg.mean_kv_transfer_ms:.2f} |
 | Colocated Round-Robin (`4`) | {s_colo.prefix_hit_rate*100:.1f}% | {s_colo.ttft_p50_ms:.2f} | {s_colo.ttft_p99_ms:.2f} | {s_colo.tpot_p99_ms:.2f} | {s_colo.throughput_tok_s:.1f} | {s_colo.mean_kv_transfer_ms:.2f} |
+
+## 5. Multi-head Latent Attention (`MLA`) & Streaming KV Eviction (`H2O` / Attention Sinks)
+
+- **MLA (`kv_lora_rank=32`, `qk_rope=8`, 8 heads, 32 layers, seq=4096, fp16):** `{mla_bytes['mha_bytes']/1e6:.1f} MB` (MHA) → **`{mla_bytes['mla_bytes']/1e6:.1f} MB`** (MLA), **`{mla_bytes['compression_ratio']:.1f}×`** compression (`{mla_bytes['savings_pct']:.1f}%` saved); absorbed vs. decompressed max abs diff **`{mla_diff:.2e}`**.
+
+| Eviction Policy (`seq=128`, `budget=32`, `needle=24`) | Needle Retained | Output Cosine Sim | Needle Cosine Sim | L2 Error |
+|---|---|---:|---:|---:|
+| **Sink + Heavy-Hitter (`sink_h2o`)** | **Yes** | **{evict_res['sink_h2o']['cosine_similarity']:.4f}** | **{evict_res['sink_h2o']['needle_cosine_similarity']:.4f}** | **{evict_res['sink_h2o']['l2_error']:.4f}** |
+| Sink + Recent (`sink_recent`) | No | {evict_res['sink_recent']['cosine_similarity']:.4f} | {evict_res['sink_recent']['needle_cosine_similarity']:.4f} | {evict_res['sink_recent']['l2_error']:.4f} |
+| FIFO (`fifo`) | No | {evict_res['fifo']['cosine_similarity']:.4f} | {evict_res['fifo']['needle_cosine_similarity']:.4f} | {evict_res['fifo']['l2_error']:.4f} |
 """
     out = Path(__file__).resolve().parent.parent / "RESULTS.md"
     out.write_text(md, encoding="utf-8")

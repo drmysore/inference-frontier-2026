@@ -1,0 +1,38 @@
+# Engineering Proposals
+
+Five concrete next steps for this repo. Each keeps the CPU-verifiable eager path as the numerical reference.
+
+## 1. Triton Kernel for Packed 4-bit E2M1 Dequant + GEMV
+
+- **Where:** [`src/inference_frontier/nvfp4.py`](src/inference_frontier/nvfp4.py) (`NVFP4Tensor`, `dequantize_nvfp4`, `quantize_nvfp4`)
+- **Problem:** Current implementations validate codebook and scale math (`21.09 dB` NVFP4 vs. `15.70 dB` MXFP4 SQNR on heavy-tailed outliers), but store unpacked tensors and dequantize to FP32 before matmul. That does not test 2-element/byte nibble packing or memory-bandwidth behavior during decode.
+- **Change:** Add `uint8` nibble pack/unpack helpers for `E2M1` codes, plus a fused Triton dequant+GEMV kernel handling `block_size=16`, per-block `E4M3` scales, and the per-tensor FP32 scale. Keep the PyTorch path for CPU tests and parity checks.
+- **Done when:** Packed decode matches eager `dequantize_nvfp4` GEMV within `1e-2` relative L2, uses ~4.5 bits/element in device memory, and logs effective GB/s vs. FP16 on GPU.
+
+## 2. Paged Block-Table Integration (`pd_scheduler` ↔ `mla_kv` ↔ `kv_eviction`)
+
+- **Where:** [`src/inference_frontier/pd_scheduler.py`](src/inference_frontier/pd_scheduler.py) (`RadixPrefixCache`, `_simulate_disagg_kv_aware`), [`src/inference_frontier/mla_kv.py`](src/inference_frontier/mla_kv.py), [`src/inference_frontier/kv_eviction.py`](src/inference_frontier/kv_eviction.py)
+- **Problem:** `pd_scheduler.py` models prefix hits and KV transfer time (`4.14 ms` mean in `RESULTS.md`) without real physical block allocation, while `mla_kv.py` and `kv_eviction.py` operate independently. Internal fragmentation, eviction thrashing, and compressed latent transfer size never interact.
+- **Change:** Add a fixed-size paged block table (e.g., 16 or 64 tokens/page) shared by `RadixPrefixCache` and `mla_kv.py`, invoking `kv_eviction.py` on high-watermark pressure. Compute P/D transfer latency directly from the compressed latent bytes per allocated block.
+- **Done when:** The disaggregated simulation reports block utilization, eviction count, prefix hit rate, and KV transfer ms across standard GQA vs. MLA pages in a single run.
+
+## 3. Real Prompt-Trace Replay Loader
+
+- **Where:** [`src/inference_frontier/pd_scheduler.py`](src/inference_frontier/pd_scheduler.py) (`generate_agent_workload`), [`src/inference_frontier/moe_tiering.py`](src/inference_frontier/moe_tiering.py) (`generate_zipf_moe_trace`)
+- **Problem:** Synthetic workloads use uniform 8-session turn growth (`1536` base + `192`/turn, `64` output tokens) and i.i.d. Zipf(`α=1.25`) expert IDs. Real serving traces have bursty arrivals, skewed output lengths, cross-tenant shared system prompts, and temporal expert bursts.
+- **Change:** Add a JSONL/CSV trace loader accepting `(timestamp_ms, session_id, prefix_hash, prompt_tokens, output_tokens)` for P/D scheduling and optional `expert_ids` per token for MoE tiering. Keep synthetic generators as defaults for CI; expose `--trace` in [`benchmarks/run_all.py`](benchmarks/run_all.py).
+- **Done when:** Both simulators replay an external trace without modifying generator code and emit identical summary dataclasses (`ServingResult`, `TieringResult`).
+
+## 4. DFlash2 Online Drafter Alignment Simulator
+
+- **Where:** [`src/inference_frontier/dflash_spec.py`](src/inference_frontier/dflash_spec.py) (`simulate_dflash_vs_eagle`, `SpecVerifyResult`, `early_position_weights`)
+- **Problem:** `simulate_dflash_vs_eagle` assumes a fixed, position-invariant accept rate (`α=0.78` DFlash, `α=0.80` serial EAGLE) and constant `draft_cost=0.04`. Real draft acceptance decays down the block and drifts under domain shift, which changes optimal block size `B` and position decay `γ`.
+- **Change:** Accept a per-position acceptance vector `α[0..B-1]` plus an optional online alignment loop that reads `SpecVerifyResult` accept/reject stats to adapt `γ`, block size `B`, or simulated drafter refresh cost over a token stream.
+- **Done when:** The benchmark compares static (`3.90×` vs. AR) against drifting-domain workloads with and without online alignment, printing effective `τ` and amortized cycle cost.
+
+## 5. FP8 KV-Cache vs. MLA Compression Benchmark
+
+- **Where:** [`benchmarks/run_all.py`](benchmarks/run_all.py), [`src/inference_frontier/mla_kv.py`](src/inference_frontier/mla_kv.py) (plus small FP8 KV helper)
+- **Problem:** `nvfp4.py` covers 4-bit formats and `mla_kv.py` covers latent KV compression, but the repo has no apples-to-apples comparison against FP8 (`E4M3` / `E5M2`) KV-cache quantization or stacked MLA + FP8 storage.
+- **Change:** Add a per-head/per-token FP8 KV quant-dequant baseline and benchmark `GQA-FP16`, `GQA-FP8`, `MLA-FP16`, and `MLA-FP8` across 8K–128K context lengths. Report bytes/token/layer, attention output cosine similarity, max logit error, and simulated P/D KV transfer latency.
+- **Done when:** `RESULTS.md` includes a single KV-compression table generated by `benchmarks/run_all.py`.
