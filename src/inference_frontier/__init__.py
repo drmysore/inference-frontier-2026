@@ -67,6 +67,24 @@ from inference_frontier.pd_scheduler import (
     simulate_serving,
 )
 
+from inference_frontier import (
+    cost_model,
+    dflash_online,
+    edge_planner,
+    fp8_kv,
+    hybrid_attn,
+    kv_blend,
+    kv_lowbit,
+    kv_transfer,
+    moe_prefetch,
+    paged_kv,
+    slo_scheduler,
+    sparse_attn,
+    spec_compare,
+    traces,
+    weight_quant,
+)
+
 __all__ = [
     "MXFP4Tensor",
     "NVFP4Tensor",
@@ -113,4 +131,19 @@ __all__ = [
     "ServingResult",
     "generate_agent_workload",
     "simulate_serving",
+    "cost_model",
+    "dflash_online",
+    "edge_planner",
+    "fp8_kv",
+    "hybrid_attn",
+    "kv_blend",
+    "kv_lowbit",
+    "kv_transfer",
+    "moe_prefetch",
+    "paged_kv",
+    "slo_scheduler",
+    "sparse_attn",
+    "spec_compare",
+    "traces",
+    "weight_quant",
 ]
