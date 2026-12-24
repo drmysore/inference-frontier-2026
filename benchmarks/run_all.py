@@ -6,6 +6,7 @@ Runs all 4 post-mid-2026 inference benchmarks and writes measured results to RES
 from __future__ import annotations
 
 from pathlib import Path
+import json
 import platform
 import torch
 
@@ -22,6 +23,23 @@ from inference_frontier import (
     simulate_moe_tiering,
     simulate_serving,
     simulate_top30_matrix,
+)
+from inference_frontier import (
+    cost_model,
+    dflash_online,
+    edge_planner,
+    fp8_kv,
+    hybrid_attn,
+    kv_blend,
+    kv_lowbit,
+    kv_transfer,
+    moe_prefetch,
+    paged_kv,
+    slo_scheduler,
+    sparse_attn,
+    spec_compare,
+    traces,
+    weight_quant,
 )
 
 
@@ -170,9 +188,37 @@ Workload: 64 multi-turn agent requests across 8 sessions (16 rps, 1536 base prom
 |---:|---|---|---|---:|---:|---:|---:|---:|
 {roofline_table}
 """
-    out = Path(__file__).resolve().parent.parent / "RESULTS.md"
+
+    wave1_benchmarks = [
+        (7, "FP8 KV-Cache vs. MLA Compression (`fp8_kv.py`)", fp8_kv.run_benchmark),
+        (8, "Paged KV Block Table + Radix + MLA (`paged_kv.py`)", paged_kv.run_benchmark),
+        (9, "Prompt & MoE Trace Replay (`traces.py`)", traces.run_benchmark),
+        (10, "DFlash2 Online Drafter Alignment (`dflash_online.py`)", dflash_online.run_benchmark),
+        (11, "Analytical Cost-per-Token Model (`cost_model.py`)", cost_model.run_benchmark),
+        (12, "KIVI 2/4-Bit & TurboQuant-MSE KV Quantization (`kv_lowbit.py`)", kv_lowbit.run_benchmark),
+        (13, "Speculative Decoding Family Comparison (`spec_compare.py`)", spec_compare.run_benchmark),
+        (14, "MoE Router-Lookahead Prefetch (`moe_prefetch.py`)", moe_prefetch.run_benchmark),
+        (15, "CacheBlend Non-Prefix KV Reuse (`kv_blend.py`)", kv_blend.run_benchmark),
+        (16, "Disaggregated KV Transfer & Pipelining (`kv_transfer.py`)", kv_transfer.run_benchmark),
+        (17, "Edge Deployment Planner (`edge_planner.py`)", edge_planner.run_benchmark),
+        (18, "Hybrid Linear-Attention / SSM (`hybrid_attn.py`)", hybrid_attn.run_benchmark),
+        (19, "Sparse Attention NSA / DSA (`sparse_attn.py`)", sparse_attn.run_benchmark),
+        (20, "Chunked Prefill & SLO Admission (`slo_scheduler.py`)", slo_scheduler.run_benchmark),
+        (21, "4/3/2-Bit Weight Quantization (`weight_quant.py`)", weight_quant.run_benchmark),
+    ]
+    extra_sections: list[str] = []
+    for num, title, fn in wave1_benchmarks:
+        extra_sections.append(f"\n---\n\n## {num}. {title}\n\n{fn().strip()}\n")
+    md = md + "".join(extra_sections)
+
+    repo_root = Path(__file__).resolve().parent.parent
+    out = repo_root / "RESULTS.md"
     out.write_text(md, encoding="utf-8")
-    print(md)
+    cost_json = cost_model.export_json(repo_root / "docs" / "data" / "cost_model.json")
+    cost_data = json.loads(cost_json.read_text(encoding="utf-8"))
+    cost_json.write_text(json.dumps(cost_data, separators=(",", ":")) + "\n", encoding="utf-8")
+    print(f"Wrote {out} ({len(md):,} bytes, 21 sections)")
+    print(f"Wrote {cost_json} ({cost_json.stat().st_size:,} bytes)")
 
 
 if __name__ == "__main__":

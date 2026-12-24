@@ -85,3 +85,1183 @@ Workload: 64 multi-turn agent requests across 8 sessions (16 rps, 1536 base prom
 | 28 | `sgl-project/sglang` | `runtime` | L3-70B/fp8 (B=32) | 2535.4 | 2535.4 | 1521.3 | 173.0 | 9.4* |
 | 29 | `flashinfer-ai/flashinfer` | `kernel` | L3-70B/fp4 (B=32) | 1734.2 | 1734.2 | 1040.5 | 110.5 | 20.8* |
 | 30 | `deepseek-ai/FlashMLA` | `kv_cache` | DSv4.1-763B/fp8 (B=16) | 42.8* | 273.2* | 31.0* | 3.7* | 3.4* |
+
+---
+
+## 7. FP8 KV-Cache vs. MLA Compression (`fp8_kv.py`)
+
+### FP8 KV-Cache Quantization vs. MLA Compression (8K-128K)
+
+> Environment: `x86_64`, `Python 3.12.16`, `PyTorch 2.16.0+cpu`, CPU-only (1 thread), runtime `12.52s`.
+>
+> **Methodology note:** Columns marked `*` (`B/tok/L`, `Total GB`, `Ratio`, and `H200`/`GB200` P/D transfer `ms`) are **analytical simulation, not hardware measurement** using DeepSeek-V3-class 61L (GQA-8 d=128 vs. MLA d_c=512 + d_R=64) (decimal `1e9` bytes/GB, FP32 scale metadata included, unidirectional NVLink bandwidth from `hw_sim.HARDWARE_PRESETS`, batch size 1). `Cos Sim`, `Max |dLogit|`, `Logit RMSE`, and `Out Rel L2` are **CPU-measured tensor metrics** from single-token decode attention on a synthetic sequence with attention sinks (`4` tokens, `8x`) and sparse outliers (`1%` tokens, `15%` channels, `30x` std), using `MLAAttention` (`d_model=256, H=16, d_c=32, d_nope=16, d_rope=8, d_v=16`) vs. matched `nn.Linear` GQA-4 (`H_kv=4`) against each architecture's own FP16 KV reference. Reference logit stds: 8K: GQA=0.515/MLA=0.370, 32K: GQA=0.548/MLA=0.415, 64K: GQA=0.518/MLA=0.380, 128K: GQA=0.496/MLA=0.375.
+
+#### 1. Context Sweep (`scale_mode=per_token_head`)
+
+| Ctx | Variant | B/tok/L* | Total GB* | Ratio* | H200 NVLink (450 GB/s) ms* | GB200 NVLink (900 GB/s) ms* | Cos Sim | Max \|dLogit\| | Logit RMSE | Out Rel L2 |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 8K | `GQA-FP16` | 4096.0 | 2.05 | 1.00x | 4.55 | 2.27 | 1.000000 | 0.0000 | 0.0000 | 0.0000 |
+| 8K | `GQA-FP8-E4M3` | 2112.0 | 1.06 | 1.94x | 2.35 | 1.17 | 0.999323 | 0.4111 | 0.0118 | 0.0380 |
+| 8K | `GQA-FP8-E5M2` | 2112.0 | 1.06 | 1.94x | 2.35 | 1.17 | 0.997836 | 0.6596 | 0.0236 | 0.0659 |
+| 8K | `MLA-FP16` | 1152.0 | 0.58 | 3.56x | 1.28 | 0.64 | 1.000000 | 0.0000 | 0.0000 | 0.0000 |
+| 8K | `MLA-FP8-E4M3` | 584.0 | 0.29 | 7.01x | 0.65 | 0.32 | 0.998778 | 0.2554 | 0.0082 | 0.0505 |
+| 8K | `MLA-FP8-E5M2` | 584.0 | 0.29 | 7.01x | 0.65 | 0.32 | 0.985739 | 0.4513 | 0.0168 | 0.1736 |
+| 32K | `GQA-FP16` | 4096.0 | 8.19 | 1.00x | 18.19 | 9.10 | 1.000000 | 0.0000 | 0.0000 | 0.0000 |
+| 32K | `GQA-FP8-E4M3` | 2112.0 | 4.22 | 1.94x | 9.38 | 4.69 | 0.997838 | 0.6395 | 0.0127 | 0.0672 |
+| 32K | `GQA-FP8-E5M2` | 2112.0 | 4.22 | 1.94x | 9.38 | 4.69 | 0.994050 | 0.9719 | 0.0256 | 0.1089 |
+| 32K | `MLA-FP16` | 1152.0 | 2.30 | 3.56x | 5.12 | 2.56 | 1.000000 | 0.0000 | 0.0000 | 0.0000 |
+| 32K | `MLA-FP8-E4M3` | 584.0 | 1.17 | 7.01x | 2.59 | 1.30 | 0.999351 | 0.3096 | 0.0088 | 0.0360 |
+| 32K | `MLA-FP8-E5M2` | 584.0 | 1.17 | 7.01x | 2.59 | 1.30 | 0.992699 | 0.8121 | 0.0181 | 0.1282 |
+| 64K | `GQA-FP16` | 4096.0 | 16.37 | 1.00x | 36.39 | 18.19 | 1.000000 | 0.0000 | 0.0000 | 0.0000 |
+| 64K | `GQA-FP8-E4M3` | 2112.0 | 8.44 | 1.94x | 18.76 | 9.38 | 0.999157 | 0.5044 | 0.0122 | 0.0418 |
+| 64K | `GQA-FP8-E5M2` | 2112.0 | 8.44 | 1.94x | 18.76 | 9.38 | 0.995451 | 1.0670 | 0.0241 | 0.0962 |
+| 64K | `MLA-FP16` | 1152.0 | 4.61 | 3.56x | 10.23 | 5.12 | 1.000000 | 0.0000 | 0.0000 | 0.0000 |
+| 64K | `MLA-FP8-E4M3` | 584.0 | 2.33 | 7.01x | 5.19 | 2.59 | 0.998051 | 0.2839 | 0.0081 | 0.0699 |
+| 64K | `MLA-FP8-E5M2` | 584.0 | 2.33 | 7.01x | 5.19 | 2.59 | 0.996529 | 0.5912 | 0.0162 | 0.0922 |
+| 128K | `GQA-FP16` | 4096.0 | 32.75 | 1.00x | 72.78 | 36.39 | 1.000000 | 0.0000 | 0.0000 | 0.0000 |
+| 128K | `GQA-FP8-E4M3` | 2112.0 | 16.89 | 1.94x | 37.53 | 18.76 | 0.997517 | 0.5264 | 0.0116 | 0.0707 |
+| 128K | `GQA-FP8-E5M2` | 2112.0 | 16.89 | 1.94x | 37.53 | 18.76 | 0.992434 | 1.0742 | 0.0232 | 0.1407 |
+| 128K | `MLA-FP16` | 1152.0 | 9.21 | 3.56x | 20.47 | 10.23 | 1.000000 | 0.0000 | 0.0000 | 0.0000 |
+| 128K | `MLA-FP8-E4M3` | 584.0 | 4.67 | 7.01x | 10.38 | 5.19 | 0.998305 | 0.3825 | 0.0080 | 0.0585 |
+| 128K | `MLA-FP8-E5M2` | 584.0 | 4.67 | 7.01x | 10.38 | 5.19 | 0.993329 | 0.5994 | 0.0160 | 0.1153 |
+
+#### 2. Scaling-Mode, `k_r` Precision, and Uncalibrated `scale=1.0` Ablation (`32K`)
+
+Cells show `Cos Sim (Max |dLogit|)` measured on CPU; `B/tok/L*` is analytical (includes FP32 scales).
+
+| Mode | GQA B/tok/L* | GQA-E4M3 | GQA-E5M2 | MLA B/tok/L* | MLA-E4M3 | MLA-E5M2 |
+|---|---:|---:|---:|---:|---:|---:|
+| `per_tensor` | 2048.0 | 0.997232 (0.537) | 0.988452 (0.960) | 576.0 | 0.997131 (0.389) | 0.993510 (1.334) |
+| `per_head` | 2048.0 | 0.995747 (0.537) | 0.979403 (1.341) | 576.0 | 0.997131 (0.389) | 0.993510 (1.334) |
+| `per_token` | 2056.0 | 0.996909 (0.639) | 0.990121 (0.945) | 584.0 | 0.999351 (0.310) | 0.992699 (0.812) |
+| `per_token_head` | 2112.0 | 0.997838 (0.639) | 0.994050 (0.972) | 584.0 | 0.999351 (0.310) | 0.992699 (0.812) |
+| `per_token_head` (`k_r` FP16) | - | - | - | 644.0 | 0.999354 (0.221) | 0.997424 (0.430) |
+| `static scale=1.0` | 2048.0 | 0.998105 (0.570) | 0.987289 (1.156) | 576.0 | 0.998973 (0.557) | 0.991484 (0.848) |
+
+#### 3. Intra-Slice Extreme Dynamic Range Probe (`[1e4, 0.1, -0.1, 0.05, 0.01]`, `per_tensor`)
+
+- Max relative error on the small entries (`0.01..0.1` alongside `1e4`, `1e6x` span): **E4M3fn = `100.0%`** (subnormal/underflow regime) vs. **E5M2 = `9.0%`** (stays normal).
+
+---
+
+## 8. Paged KV Block Table + Radix + MLA (`paged_kv.py`)
+
+### Paged Block-Table Disaggregated P/D Simulation (analytical simulation, not hardware measurement)
+
+Model preset: `deepseek_v4_1_flash_763b_a16b` (`bf16`, GQA-8 `249,856 B/tok` vs. MLA-8.0x `31,232 B/tok`). Interconnect: `gb200_nvl72_gpu` (`900 GB/s` uni NVLink + `0.15 ms` base latency). Workload: 64 multi-turn agent requests, 8 sessions, 16 rps, `base=1510`, `turn_growth=173` (non-multiple of 16/64).
+
+| Layout | Block | Pool (MB/P) | Cap (blks) | HWM/LWM | Block Util (Peak/Mean) | Frag Waste % | Evictions | Prefix Hit % | Alloc KV (MB) | KV Xfer Mean (ms) | TTFT p50 (ms) |
+|---|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|
+| `GQA` | 16 | 1999 | 500 | 0.85/0.65 | 84.8% / 70.3% | 0.31% | 3439 | 55.1% | 589.2 | 0.812 | 40.42 |
+| `GQA` | 64 | 1999 | 125 | 0.85/0.65 | 85.6% / 72.0% | 1.19% | 806 | 56.8% | 594.4 | 0.818 | 18.16 |
+| `MLA` | 16 | 2000 | 4002 | 0.85/0.65 | 19.1% / 13.2% | 0.31% | 0 | 84.4% | 73.6 | 0.233 | 5.89 |
+| `MLA` | 64 | 1999 | 1000 | 0.85/0.65 | 19.0% / 13.2% | 1.19% | 0 | 83.7% | 74.3 | 0.234 | 6.57 |
+| `MLA` | 16 | 250 | 500 | 0.80/0.55 | 79.2% / 64.6% | 0.31% | 3750 | 51.9% | 73.6 | 0.377 | 52.20 |
+| `MLA` | 64 | 250 | 125 | 0.80/0.55 | 79.2% / 65.0% | 1.19% | 960 | 50.5% | 74.3 | 0.370 | 40.37 |
+
+#### High-Watermark Eviction Policy Comparison (`MLA`, `block_size=64`, `cap=36 blks/worker`, `HWM/LWM=0.80/0.55`, hot prompts + 10-req cold bursts)
+
+| Eviction Policy | Block Util (Peak/Mean) | Frag Waste % | Evictions (Sink) | Hook Calls | Prefix Hit % | KV Xfer Mean (ms) | TTFT p50 (ms) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `lru` | 80.6% / 66.5% | 5.83% | 320 (88) | 32 | 17.7% | 0.160 | 7.16 |
+| `sink_recent` | 80.6% / 66.4% | 5.83% | 310 (80) | 31 | 19.2% | 0.160 | 7.16 |
+| `sink_h2o` | 80.6% / 65.9% | 5.83% | 250 (74) | 25 | 32.5% | 0.160 | 6.16 |
+
+---
+
+## 9. Prompt & MoE Trace Replay (`traces.py`)
+
+### Trace Replay Benchmark (analytical simulation, not hardware measurement)
+
+Environment: `x86_64`, `Python 3.12.16`, `PyTorch 2.16.0+cpu`, `NumPy 2.5.5`, CPU-only, 1 thread.
+
+#### Workload Summary
+
+| Workload | Requests | Sessions | Unique Prefixes | Shared Req % | IAT Mean (ms) | IAT CV | Prompt p50 / p95 / max | Output p50 / p95 / max |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Uniform Synthetic (8-sess agent) | 128 | 8 | 8 | 100.0% | 68.20 | 0.95 | 3168 / 5117 / 5568 | 66 / 79 / 80 |
+| Bursty MMBP (16-tenant, 4 sys) | 128 | 16 | 30 | 79.7% | 69.85 | 1.49 | 1202 / 4359 / 8192 | 80 / 342 / 486 |
+
+#### P/D Serving Replay (`2P + 2D` vs. `4` Colocated, `max_cache_tokens=16384`)
+
+> Bursty trace replays with fixed `shared_prefix_tokens=512` for cross-tenant system prompts; uniform agent trace replays with default `shared_prefix_ratio=0.75`.
+
+| Workload · Mode | Prefix Hit | TTFT p50 (ms) | TTFT p99 (ms) | TPOT p50 (ms) | TPOT p99 (ms) | Throughput (tok/s) | Mean KV Xfer (ms) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Uniform Synthetic (8-sess agent) · `colocated_rr` | 31.2% | 117.49 | 395.98 | 15.60 | 32.20 | 841.2 | 0.00 |
+| Uniform Synthetic (8-sess agent) · `disagg_kv_aware` | 57.2% | 43.84 | 186.58 | 16.80 | 22.88 | 849.7 | 5.92 |
+| Bursty MMBP (16-tenant, 4 sys) · `colocated_rr` | 19.4% | 96.70 | 441.77 | 17.40 | 37.00 | 1016.8 | 0.00 |
+| Bursty MMBP (16-tenant, 4 sys) · `disagg_kv_aware` | 21.9% | 56.99 | 224.62 | 21.60 | 32.40 | 980.1 | 7.25 |
+
+#### MoE 3-Tier Offloading Replay (`384` experts, top-6, `48` MB/expert, `32` GPU / `128` RAM, `800` tokens)
+
+| Workload · Policy | GPU Hit | Fast-Tier (GPU+RAM) | NVMe Miss | Mean Step (ms) | p95 Step (ms) | Effective tok/s | Prefetch Hits/Issued |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Uniform Random · `lru` | 8.6% | 40.8% | 59.2% | 25.88 | 35.79 | 38.63 | 0/0 |
+| Uniform Random · `lfu` | 8.5% | 40.9% | 59.1% | 25.85 | 36.13 | 38.68 | 0/0 |
+| Uniform Random · `frequency_prefetch` | 8.3% | 40.8% | 59.2% | 25.94 | 35.79 | 38.55 | 252/754 |
+| Stationary Zipf (`α=1.25`) · `lru` | 60.9% | 87.1% | 12.9% | 7.42 | 15.21 | 134.75 | 0/0 |
+| Stationary Zipf (`α=1.25`) · `lfu` | 71.2% | 88.7% | 11.3% | 6.40 | 15.21 | 156.27 | 0/0 |
+| Stationary Zipf (`α=1.25`) · `frequency_prefetch` | 69.2% | 87.4% | 12.6% | 7.38 | 15.21 | 135.44 | 172/539 |
+| Bursty Markov (4 regimes, `p_stay=0.985`) · `lru` | 59.3% | 80.9% | 19.1% | 9.68 | 22.07 | 103.26 | 0/0 |
+| Bursty Markov (4 regimes, `p_stay=0.985`) · `lfu` | 56.3% | 83.3% | 16.7% | 8.92 | 22.07 | 112.05 | 0/0 |
+| Bursty Markov (4 regimes, `p_stay=0.985`) · `frequency_prefetch` | 61.8% | 81.5% | 18.5% | 9.57 | 22.07 | 104.47 | 171/527 |
+
+---
+
+## 10. DFlash2 Online Drafter Alignment (`dflash_online.py`)
+
+### DFlash2 Online Drafter Alignment Simulation
+
+> **analytical simulation, not hardware measurement.** Monte Carlo + closed-form simulation on `x86_64` (`Python 3.12.16`, `PyTorch 2.16.0+cpu`, CPU-only, 1 thread, `5` seeds, `8000` emitted tokens/stream). All cycle costs are in units of 1 target decode forward pass.
+
+Reference baseline from `dflash_spec.simulate_dflash_vs_eagle(B=8, α=0.78, draft_cost=0.04)`: `τ = 4.06`, `cycle_cost = 1.04`, **`3.90×`** vs. AR.
+
+#### 1. Stationary Streams (`B=1` Cost, `c(8)=1.04`, `refresh_cost=20` cycles)
+
+| Workload | Policy | Effective `τ` | Mean `B` | Mean `γ` | Amortized Cost/Step | Speedup vs. AR | Refreshes | Refresh Overhead |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Stationary `code` (in-domain) | Static (`B=8, γ=4.0`) | 5.25 | 8.00 | 4.00 | 1.040 | **5.05×** ± 0.04 | 0.0 | 0.00% |
+| Stationary `code` (in-domain) | Adaptive `B` only | 5.59 | 11.99 | 4.00 | 1.048 | **5.33×** ± 0.04 | 0.0 | 0.00% |
+| Stationary `code` (in-domain) | Adaptive `B` + refresh (`γ`) | 5.58 | 11.98 | 4.13 | 1.054 | **5.29×** ± 0.07 | 0.4 | 0.52% |
+| Stationary `math` (OOD from `code`) | Static (`B=8, γ=4.0`) | 1.77 | 8.00 | 4.00 | 1.040 | **1.70×** ± 0.02 | 0.0 | 0.00% |
+| Stationary `math` (OOD from `code`) | Adaptive `B` only | 1.77 | 5.38 | 4.00 | 1.035 | **1.71×** ± 0.01 | 0.0 | 0.00% |
+| Stationary `math` (OOD from `code`) | Adaptive `B` + refresh (`γ`) | 3.04 | 7.22 | 1.80 | 1.055 | **2.88×** ± 0.04 | 2.2 | 1.57% |
+
+#### 2. Multi-Regime Drifting Stream (`code → prose → json → math → noisy_chat`, `1600` tok/regime)
+
+| Cost Regime | Policy | Effective `τ` | Mean `B` | Mean `γ` | Amortized Cost/Step | Speedup vs. AR | Refreshes | Refresh Overhead |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| B=1 (`c(8)=1.04`) | Static (`B=8, γ=4.0`) | 2.07 | 8.00 | 4.00 | 1.040 | **1.99×** ± 0.02 | 0.0 | 0.00% |
+| B=1 (`c(8)=1.04`) | Adaptive `B` only | 2.10 | 5.92 | 4.00 | 1.036 | **2.03×** ± 0.02 | 0.0 | 0.00% |
+| B=1 (`c(8)=1.04`) | Adaptive `B` + refresh (`γ`) | 3.18 | 7.83 | 2.54 | 1.084 | **2.94×** ± 0.06 | 5.6 | 4.10% |
+| Batched (`c(8)=1.12`) | Static (`B=8, γ=4.0`) | 2.07 | 8.00 | 4.00 | 1.120 | **1.85×** ± 0.02 | 0.0 | 0.00% |
+| Batched (`c(8)=1.12`) | Adaptive `B` only | 2.07 | 4.08 | 4.00 | 1.073 | **1.93×** ± 0.01 | 0.0 | 0.00% |
+| Batched (`c(8)=1.12`) | Adaptive `B` + refresh (`γ`) | 3.06 | 6.25 | 2.64 | 1.140 | **2.68×** ± 0.05 | 5.4 | 3.63% |
+
+#### 3. Per-Regime Breakdown on Drifting Stream (`B=1` Cost, Mean of Seeds)
+
+| Regime | Policy | Effective `τ` | Mean `B` | Mean `γ` | Amortized Cost/Step | Speedup vs. AR | Refreshes |
+|---|---|---:|---:|---:|---:|---:|---:|
+| `code` | Static (`B=8, γ=4.0`) | 5.28 | 8.00 | 4.00 | 1.040 | 5.07× | 0.0 |
+| `code` | Adaptive `B` only | 5.68 | 11.99 | 4.00 | 1.048 | 5.42× | 0.0 |
+| `code` | Adaptive `B` + refresh (`γ`) | 5.68 | 11.99 | 4.00 | 1.048 | 5.42× | 0.0 |
+| `prose` | Static (`B=8, γ=4.0`) | 2.22 | 8.00 | 4.00 | 1.040 | 2.13× | 0.0 |
+| `prose` | Adaptive `B` only | 2.22 | 8.67 | 4.00 | 1.041 | 2.13× | 0.0 |
+| `prose` | Adaptive `B` + refresh (`γ`) | 3.40 | 9.42 | 2.90 | 1.102 | 3.09× | 1.4 |
+| `json` | Static (`B=8, γ=4.0`) | 1.97 | 8.00 | 4.00 | 1.040 | 1.90× | 0.0 |
+| `json` | Adaptive `B` only | 1.99 | 5.63 | 4.00 | 1.035 | 1.92× | 0.0 |
+| `json` | Adaptive `B` + refresh (`γ`) | 4.62 | 10.85 | 3.78 | 1.125 | 4.11× | 1.4 |
+| `math` | Static (`B=8, γ=4.0`) | 1.75 | 8.00 | 4.00 | 1.040 | 1.69× | 0.0 |
+| `math` | Adaptive `B` only | 1.79 | 4.88 | 4.00 | 1.034 | 1.73× | 0.0 |
+| `math` | Adaptive `B` + refresh (`γ`) | 3.00 | 7.57 | 2.21 | 1.099 | 2.74× | 1.6 |
+| `noisy_chat` | Static (`B=8, γ=4.0`) | 1.44 | 8.00 | 4.00 | 1.040 | 1.38× | 0.0 |
+| `noisy_chat` | Adaptive `B` only | 1.44 | 3.63 | 4.00 | 1.031 | 1.40× | 0.0 |
+| `noisy_chat` | Adaptive `B` + refresh (`γ`) | 1.82 | 4.63 | 1.60 | 1.061 | 1.71× | 1.2 |
+
+#### 4. Refresh-Cost Sensitivity Sweep (`B=1` Drifting Stream, vs. Adaptive `B` Only)
+
+| Refresh Cost (cycles) | Effective `τ` | Amortized Cost/Step | Speedup vs. AR | Δ vs. Adaptive `B` | Refreshes | Refresh Overhead |
+|---:|---:|---:|---:|---:|---:|---:|
+| 5 | 3.18 | 1.051 | **3.03×** | +49.5% | 5.6 | 1.06% |
+| 20 | 3.18 | 1.084 | **2.94×** | +44.9% | 5.6 | 4.10% |
+| 60 | 3.18 | 1.173 | **2.71×** | +34.0% | 5.6 | 11.37% |
+| 150 | 3.18 | 1.373 | **2.32×** | +14.5% | 5.6 | 24.27% |
+| 300 | 3.18 | 1.707 | **1.87×** | -7.8% | 5.6 | 39.03% |
+| 600 | 3.18 | 2.374 | **1.34×** | -33.7% | 5.6 | 56.12% |
+
+#### 5. Exact Analytical Closed-Form Bounds per Regime (`B=1` Cost)
+
+| Regime | Unaligned `α[0] / α[11]` | Static Unaligned `τ` (`B=8`) | Static Unaligned Speedup | Oracle `B*` | Oracle `γ*` | Oracle `τ` | Oracle Speedup |
+|---|---|---:|---:|---:|---:|---:|---:|
+| `code` | 0.92 / 0.62 | 5.28 | 5.08× | 12 | 6.0 | 5.59 | **5.34×** |
+| `prose` | 0.61 / 0.18 | 2.21 | 2.12× | 9 | 2.5 | 3.54 | **3.39×** |
+| `json` | 0.56 / 0.14 | 2.02 | 1.95× | 12 | 4.0 | 4.99 | **4.76×** |
+| `math` | 0.49 / 0.07 | 1.78 | 1.71× | 7 | 1.5 | 3.06 | **2.95×** |
+| `noisy_chat` | 0.34 / 0.02 | 1.44 | 1.39× | 4 | 1.5 | 1.82 | **1.77×** |
+
+---
+
+## 11. Analytical Cost-per-Token Model (`cost_model.py`)
+
+# Analytical Cost-per-Token Benchmark
+
+> **Disclaimer:** Analytical simulation, not hardware measurement. Assumes `hw_sim` kernel efficiencies (60% compute, 80% memory) × `utilization=0.50` serving duty cycle, `seq_len=4096`, `input:output = 3:1`, and TDP nameplate power envelopes (see code docstrings for cited pricing/TDP URLs).
+
+## 1. Hardware Sweep — Qwen3 32B (FP4, B=32, L=4096, 0% prefix hit)
+
+| Hardware | $/hr | TDP (W) | Fit HBM | Tier | Pre tok/s | Dec tok/s | In $/1M | Out $/1M | Blend 3:1 $/1M | In J/tok | Out J/tok |
+|---|---:|---:|:---:|---|---:|---:|---:|---:|---:|---:|---:|
+| `gb200_nvl72_gpu` | $6.690 | ~1000 | Yes | `hbm_only` | 26,990 | 1,962.2 | $0.0689 | $0.9471 | $0.2884 | 0.0371 | 0.510 |
+| `mi355x` | $5.990 | 1400 | Yes | `hbm_only` | 29,989 | 1,962.2 | $0.0555 | $0.8480 | $0.2536 | 0.0467 | 0.713 |
+| `h200` | $4.390 | 700 | Yes | `hbm_only` | 5,935 | 1,177.3 | $0.2055 | $1.036 | $0.4131 | 0.118 | 0.595 |
+| `m4_max_128gb` | $0.645 | ~92 | Yes | `hbm_only` | 162 | 122.9 | $1.107 | $1.458 | $1.195 | 0.568 | 0.748 |
+| `consumer_rtx_12gb_nvme` | $0.124 | 200 | No* | `hbm_plus_ram` | 348 | 31.3 | $0.0988 | $1.097 | $0.3484 | 0.575 | 6.387 |
+| `rtx_a6000_48gb` | $0.690 | 300 | Yes | `hbm_only` | 464 | 188.4 | $0.4129 | $1.018 | $0.5640 | 0.646 | 1.593 |
+| `nvidia_l4_24gb` | $0.707 | 72 | No* | `hbm_plus_ram` | 727 | 56.2 | $0.2700 | $3.494 | $1.076 | 0.0990 | 1.281 |
+| `nvidia_t4_16gb` | $0.526 | 70 | No* | `hbm_plus_ram` | 195 | 24.2 | $0.7496 | $6.039 | $2.072 | 0.359 | 2.893 |
+| `tpu_v5e` | $1.200 | ~200 | No* | `hbm_plus_ram` | 591 | 18.2 | $0.5642 | $18.322 | $5.004 | 0.339 | 10.99 |
+| `tpu_v6e` | $2.700 | ~300 | Yes | `hbm_only` | 2,753 | 401.8 | $0.2724 | $1.867 | $0.6710 | 0.109 | 0.747 |
+
+## 2. Quantization Sweep — Llama-3 70B (B=32, L=4096, 0% prefix hit)
+
+| Hardware | Prec | Comp | Fit HBM | Pre tok/s | Dec tok/s | In $/1M | Out $/1M | Blend 3:1 $/1M | Out J/tok |
+|---|---|---|:---:|---:|---:|---:|---:|---:|---:|
+| `gb200_nvl72_gpu` | `bf16` | `bf16` | Yes | 3,144 | 288.1 | $0.5912 | $6.450 | $2.056 | 3.471 |
+| `gb200_nvl72_gpu` | `fp8` | `fp8` | Yes | 6,287 | 576.2 | $0.2956 | $3.225 | $1.028 | 1.735 |
+| `gb200_nvl72_gpu` | `fp4` | `fp4` | Yes | 12,574 | 1,051.7 | $0.1478 | $1.767 | $0.5526 | 0.951 |
+| `mi355x` | `bf16` | `bf16` | Yes | 3,493 | 288.1 | $0.4764 | $5.775 | $1.801 | 4.859 |
+| `mi355x` | `fp8` | `fp8` | Yes | 6,986 | 576.2 | $0.2382 | $2.888 | $0.9005 | 2.430 |
+| `mi355x` | `fp4` | `fp4` | Yes | 13,971 | 1,051.7 | $0.1191 | $1.582 | $0.4849 | 1.331 |
+| `h200` | `bf16` | `bf16` | No* | 1,382 | 46.4 | $0.8825 | $26.280 | $7.232 | 15.09 |
+| `h200` | `fp8` | `fp8` | Yes | 2,765 | 345.7 | $0.4410 | $3.527 | $1.213 | 2.025 |
+| `h200` | `fp4` | `fp8 (fb)` | Yes | 2,765 | 631.0 | $0.4410 | $1.933 | $0.8139 | 1.109 |
+| `m4_max_128gb` | `bf16` | `bf16` | No* | 75 | 0.8 | $2.376 | $223.1 | $57.557 | 114.52 |
+| `m4_max_128gb` | `fp8` | `bf16 (fb)` | Yes | 75 | 39.3 | $2.376 | $4.557 | $2.921 | 2.339 |
+| `m4_max_128gb` | `fp4` | `bf16 (fb)` | Yes | 75 | 57.3 | $2.376 | $3.130 | $2.564 | 1.606 |
+| `rtx_a6000_48gb` | `bf16` | `bf16` | No* | 216 | 2.3 | $0.8862 | $81.692 | $21.088 | 127.87 |
+| `rtx_a6000_48gb` | `fp8` | `bf16 (fb)` | No* | 216 | 10.8 | $0.8862 | $17.728 | $5.097 | 27.75 |
+| `rtx_a6000_48gb` | `fp4` | `bf16 (fb)` | No* | 216 | 71.2 | $0.8862 | $2.691 | $1.337 | 4.212 |
+| `tpu_v6e` | `bf16` | `bf16` | No* | 1,283 | 2.8 | $0.5848 | $271.1 | $68.202 | 108.42 |
+| `tpu_v6e` | `fp8` | `bf16 (fb)` | No* | 1,283 | 6.9 | $0.5848 | $108.4 | $27.528 | 43.34 |
+| `tpu_v6e` | `fp4` | `bf16 (fb)` | No* | 1,283 | 21.5 | $0.5848 | $34.810 | $9.141 | 13.92 |
+
+## 3. Prefix Hit Rate Sweep — Llama-3 70B (FP8, B=32, L=8192)
+
+| Hardware | Prefix Hit | In $/1M | Out $/1M | Blend 3:1 $/1M | In J/tok | Out J/tok |
+|---|---:|---:|---:|---:|---:|---:|
+| `gb200_nvl72_gpu` | 0% | $0.3064 | $3.977 | $1.224 | 0.165 | 2.140 |
+| `gb200_nvl72_gpu` | 50% | $0.1532 | $3.977 | $1.109 | 0.0824 | 2.140 |
+| `gb200_nvl72_gpu` | 80% | $0.0613 | $3.977 | $1.040 | 0.0330 | 2.140 |
+| `gb200_nvl72_gpu` | 90% | $0.0306 | $3.977 | $1.017 | 0.0165 | 2.140 |
+| `gb200_nvl72_gpu` | 95% | $0.0153 | $3.977 | $1.006 | 0.0082 | 2.140 |
+| `mi355x` | 0% | $0.2469 | $3.561 | $1.075 | 0.208 | 2.996 |
+| `mi355x` | 50% | $0.1235 | $3.561 | $0.9828 | 0.104 | 2.996 |
+| `mi355x` | 80% | $0.0494 | $3.561 | $0.9273 | 0.0415 | 2.996 |
+| `mi355x` | 90% | $0.0247 | $3.561 | $0.9088 | 0.0208 | 2.996 |
+| `mi355x` | 95% | $0.0123 | $3.561 | $0.8995 | 0.0104 | 2.996 |
+| `h200` | 0% | $0.4572 | $4.350 | $1.430 | 0.262 | 2.497 |
+| `h200` | 50% | $0.2286 | $4.350 | $1.259 | 0.131 | 2.497 |
+| `h200` | 80% | $0.0914 | $4.350 | $1.156 | 0.0525 | 2.497 |
+| `h200` | 90% | $0.0457 | $4.350 | $1.122 | 0.0262 | 2.497 |
+| `h200` | 95% | $0.0229 | $4.350 | $1.105 | 0.0131 | 2.497 |
+
+## 4. Batch Size & Speculative Decoding — GB200 Llama-3 70B (FP8, L=4096)
+
+| Batch | Spec Speedup | Dec tok/s | TPOT (ms) | Out $/1M | Blend 3:1 $/1M | Out J/tok |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 1.0x | 44.9 | 11.14 | $41.389 | $10.499 | 22.27 |
+| 1 | 3.0x | 134.7 | 3.71 | $13.796 | $3.600 | 7.424 |
+| 8 | 1.0x | 278.5 | 14.36 | $6.673 | $1.835 | 3.591 |
+| 8 | 3.0x | 835.5 | 4.79 | $2.224 | $0.7233 | 1.197 |
+| 32 | 1.0x | 576.2 | 27.77 | $3.225 | $1.028 | 1.735 |
+| 32 | 3.0x | 1,728.7 | 9.26 | $1.075 | $0.4904 | 0.578 |
+| 128 | 1.0x | 1,046.9 | 61.13 | $1.775 | $0.6859 | 0.955 |
+| 128 | 3.0x | 3,140.7 | 20.38 | $0.5917 | $0.3900 | 0.318 |
+
+*Note: `No*` indicates weights + KV exceed HBM/VRAM capacity and trigger tiered offload in `hw_sim`.
+
+---
+
+## 12. KIVI 2/4-Bit & TurboQuant-MSE KV Quantization (`kv_lowbit.py`)
+
+### 1. KV-Cache Quantization Quality & Memory (`seq=2048`, `H_kv=8`, `d=128`, `Q=32`, CPU 1-thread)
+
+Synthetic workload: 6 persistent channel-wise K outlier channels/head (`bias=+/-10`, `std=2.0`) + 3% sparse token-wise V spikes (`scale=6x`) + 4 sink tokens.
+
+| Scheme | Eff. bpe | Bytes/tok/layer | Ratio vs FP16 | Attn Cos Sim | Max Logit Err | K SQNR (dB) | V SQNR (dB) | Attn SQNR (dB) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| FP16 (baseline) | 16.000 | 4096.0 | 1.00x | 1.00000 | 0.0000 | inf | inf | inf |
+| FP8 E4M3 (per-tensor scale) | 8.000 | 2048.0 | 2.00x | 0.99380 | 0.5371 | 31.27 | 31.54 | 18.70 |
+| KIVI-4 (g=32, R=0) | 5.000 | 1280.0 | 3.20x | 0.99423 | 0.3563 | 29.41 | 22.35 | 19.26 |
+| KIVI-4 (g=32, R=128) | 5.688 | 1456.0 | 2.81x | 0.99460 | 0.3563 | 29.69 | 22.65 | 19.58 |
+| KIVI-4 (g=64, R=0) | 4.500 | 1152.0 | 3.56x | 0.99295 | 0.4311 | 28.23 | 21.19 | 18.31 |
+| KIVI-4 (g=64, R=128) | 5.219 | 1336.0 | 3.07x | 0.99344 | 0.4311 | 28.50 | 21.49 | 18.66 |
+| KIVI-2 (g=32, R=0) | 3.000 | 768.0 | 5.33x | 0.87418 | 1.9631 | 15.38 | 8.34 | 4.78 |
+| KIVI-2 (g=32, R=128) | 3.812 | 976.0 | 4.20x | 0.88067 | 1.9631 | 15.66 | 8.64 | 5.03 |
+| KIVI-2 (g=64, R=0) | 2.500 | 640.0 | 6.40x | 0.84286 | 1.9860 | 14.21 | 7.17 | 3.56 |
+| KIVI-2 (g=64, R=128) | 3.344 | 856.0 | 4.79x | 0.85098 | 1.9860 | 14.48 | 7.47 | 3.89 |
+| TurboQuant-MSE 4-bit (R=0) | 4.125 | 1056.0 | 3.88x | 0.97486 | 0.9667 | 20.71 | 20.32 | 12.41 |
+| TurboQuant-MSE 2-bit (R=0) | 2.125 | 544.0 | 7.53x | 0.79199 | 3.9913 | 9.74 | 9.36 | 3.41 |
+
+### 2. Granularity Ablation: Per-Channel vs. Per-Token (`g=64`, `R=0`)
+
+| Bits | K Granularity | V Granularity | Attn Cos Sim | Max Logit Err | K SQNR (dB) | V SQNR (dB) | Attn SQNR (dB) |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 4 | `per_channel` | `per_token` | 0.99295 | 0.4311 | 28.23 | 21.19 | 18.31 |
+| 4 | `per_token` | `per_token` | 0.95945 | 1.4723 | 17.12 | 21.19 | 10.52 |
+| 4 | `per_channel` | `per_channel` | 0.98607 | 0.4311 | 28.23 | 17.17 | 15.54 |
+| 4 | `per_token` | `per_channel` | 0.95259 | 1.4723 | 17.12 | 17.17 | 9.84 |
+| 2 | `per_channel` | `per_token` | 0.84286 | 1.9860 | 14.21 | 7.17 | 3.56 |
+| 2 | `per_token` | `per_token` | 0.36096 | 8.5977 | 1.92 | 7.17 | -14.20 |
+| 2 | `per_channel` | `per_channel` | 0.53958 | 1.9860 | 14.21 | 2.77 | -3.89 |
+| 2 | `per_token` | `per_channel` | 0.28045 | 8.5977 | 1.92 | 2.77 | -16.37 |
+
+### 3. Exact Memory Amortization (`Llama-3 70B`: `80` layers, `H_kv=8`, `d=128`)
+
+Includes packed codes, FP16 scale/zero-point (or FP32 scale for FP8 / FP16 L2 norm for TurboQuant-MSE), and FP16 residual window amortization.
+
+| Scheme | 4K B/tok/L | 4K bpe | 4K GiB/seq | 32K B/tok/L | 32K bpe | 32K GiB/seq | 128K B/tok/L | 128K bpe | 128K GiB/seq |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| FP16 | 4096.0 | 16.000 | 1.25 | 4096.0 | 16.000 | 10.00 | 4096.0 | 16.000 | 40.00 |
+| FP8 E4M3 | 2048.0 | 8.000 | 0.63 | 2048.0 | 8.000 | 5.00 | 2048.0 | 8.000 | 20.00 |
+| KIVI-4 (g=32, R=128) | 1368.0 | 5.344 | 0.42 | 1291.0 | 5.043 | 3.15 | 1282.8 | 5.011 | 12.53 |
+| KIVI-4 (g=64, R=128) | 1244.0 | 4.859 | 0.38 | 1163.5 | 4.545 | 2.84 | 1154.9 | 4.511 | 11.28 |
+| KIVI-2 (g=32, R=128) | 872.0 | 3.406 | 0.27 | 781.0 | 3.051 | 1.91 | 771.2 | 3.013 | 7.53 |
+| KIVI-2 (g=64, R=128) | 748.0 | 2.922 | 0.23 | 653.5 | 2.553 | 1.60 | 643.4 | 2.513 | 6.28 |
+| TurboQuant-MSE 4-bit | 1056.0 | 4.125 | 0.32 | 1056.0 | 4.125 | 2.58 | 1056.0 | 4.125 | 10.31 |
+| TurboQuant-MSE 2-bit | 544.0 | 2.125 | 0.17 | 544.0 | 2.125 | 1.33 | 544.0 | 2.125 | 5.31 |
+
+### 4. Serving Cost Implications — Analytical Simulation, NOT Hardware Measurement
+
+Model: `Llama-3 70B` (FP8 weights = `70.6 GB`, `60.0 GiB` usable KV budget) on `1x H200 SXM` (`141 GB`, `4.8 TB/s`, eff. BW `0.80`, eff. compute `0.60`, illustrative RunPod on-demand list price `$5.29/GPU-hr`, Dec 2026).
+
+| Context | Scheme | KV GiB/seq | Max Batch | Decode tok/s | $/1M Out Tokens | Regime |
+|---:|---|---:|---:|---:|---:|---|
+| 32K | FP16 | 10.00 | 6 | 170.6 | $8.61 | `memory_bound` |
+| 32K | FP8 E4M3 | 5.00 | 11 | 325.8 | $4.51 | `memory_bound` |
+| 32K | KIVI-4 (g=64, R=128) | 2.84 | 21 | 598.9 | $2.45 | `memory_bound` |
+| 32K | KIVI-2 (g=64, R=128) | 1.60 | 37 | 1060.4 | $1.39 | `memory_bound` |
+| 32K | TurboQuant-MSE 4b | 2.58 | 23 | 657.8 | $2.23 | `memory_bound` |
+| 32K | TurboQuant-MSE 2b | 1.33 | 45 | 1282.2 | $1.15 | `memory_bound` |
+| 128K | FP16 | 40.00 | 1 | 33.8 | $43.45 | `memory_bound` |
+| 128K | FP8 E4M3 | 20.00 | 2 | 67.6 | $21.73 | `memory_bound` |
+| 128K | KIVI-4 (g=64, R=128) | 11.28 | 5 | 146.4 | $10.04 | `memory_bound` |
+| 128K | KIVI-2 (g=64, R=128) | 6.28 | 9 | 263.2 | $5.58 | `memory_bound` |
+| 128K | TurboQuant-MSE 4b | 10.31 | 5 | 152.4 | $9.64 | `memory_bound` |
+| 128K | TurboQuant-MSE 2b | 5.31 | 11 | 316.8 | $4.64 | `memory_bound` |
+
+---
+
+## 13. Speculative Decoding Family Comparison (`spec_compare.py`)
+
+## Speculative Decoding Family Comparison
+
+> **Disclaimer:** Every throughput, latency, crossover, and cost number below is an **analytical simulation, not hardware measurement**, derived from approximate published hardware/model specs in `hw_sim.py` (`COMPUTE_EFFICIENCY=0.60`, `MEMORY_EFFICIENCY=0.80`) and illustrative acceptance-rate assumptions. Only the final table reports an executed CPU toy Monte Carlo verification check.
+
+### 1. Modeled Family Presets & Expected `tau` (`llama3_70b`, `vocab=128256`)
+
+| Method | Family | Draft Passes | Layers | Depth | Verify Draft Toks | Draft Params (B) | Gen `alpha` / `p_hit` | Gen `tau` | Grd `tau` | Citation |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: | --- |
+| `none` | autoregressive | 0 | 0 | 0 | 0 | 0.00 | - | 1.00 | 1.00 | Standard decode |
+| `ngram` | n-gram / lookup | 0 | 0 | 5 | 5 | 0.00 | 0.58 (x0.92/pos), p=0.12 | 1.14 | 3.74 | Saxena (2023) |
+| `medusa` | parallel heads | 1 | 0 | 4 | 24 | 4.47 | 0.68 (x0.84/pos), p=1.00 | 2.33 | 2.64 | arXiv:2401.10774 |
+| `eagle3` | serial AR tree | 6 | 1 | 6 | 48 | 2.11 | 0.85 (x0.96/pos), p=1.00 | 3.99 | 4.67 | arXiv:2503.01840 |
+| `dflash` | block diffusion | 1 | 5 | 16 | 16 | 5.67 | 0.80 (x0.96/pos), p=1.00 | 3.76 | 4.75 | arXiv:2602.06036 |
+
+### Batch Sweep — `llama3_70b` FP8, `seq_len=2048`, `general` on H200 SXM (analytical simulation; ridge=309.2 FLOPs/byte)
+
+| B | AR (ms) | `ngram` | `medusa` | `eagle3` | `dflash` | Optimal | Best `$/tok` vs AR |
+| ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: |
+| 1 | 18.47 | 1.13x (M) | 2.19x (M) | 3.36x (M) | 3.47x (M) | `dflash` | 0.29x |
+| 4 | 18.73 | 1.13x (M) | 2.19x (M) | 2.74x (C) | 3.47x (M) | `dflash` | 0.29x |
+| 16 | 19.78 | 1.13x (M) | 0.93x (C) | 0.80x (C) | 2.09x (C) | `dflash` | 0.48x |
+| 32 | 21.18 | 1.12x (M) | 0.50x (C) | 0.43x (C) | 1.12x (C) | `dflash` | 0.89x |
+| 64 | 23.98 | 1.11x (M) | 0.29x (C) | 0.24x (C) | 0.64x (C) | `ngram` | 0.90x |
+| 128 | 29.57 | 1.10x (M) | 0.18x (C) | 0.15x (C) | 0.39x (C) | `ngram` | 0.91x |
+
+### Batch Sweep — `llama3_70b` FP8, `seq_len=2048`, `general` on GB200/B200 (1 GPU) (analytical simulation; ridge=421.9 FLOPs/byte)
+
+| B | AR (ms) | `ngram` | `medusa` | `eagle3` | `dflash` | Optimal | Best `$/tok` vs AR |
+| ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: |
+| 1 | 11.08 | 1.13x (M) | 2.19x (M) | 3.34x (M) | 3.47x (M) | `dflash` | 0.29x |
+| 4 | 11.24 | 1.13x (M) | 2.19x (M) | 3.35x (M) | 3.47x (M) | `dflash` | 0.29x |
+| 16 | 11.87 | 1.12x (M) | 1.25x (C) | 1.07x (C) | 2.85x (C) | `dflash` | 0.35x |
+| 32 | 12.71 | 1.11x (M) | 0.68x (C) | 0.59x (C) | 1.53x (C) | `dflash` | 0.65x |
+| 64 | 14.39 | 1.09x (M) | 0.39x (C) | 0.33x (C) | 0.87x (C) | `ngram` | 0.91x |
+| 128 | 17.74 | 1.07x (M) | 0.24x (C) | 0.21x (C) | 0.53x (C) | `ngram` | 0.93x |
+
+### Grounded Workload Sweep — `llama3_70b` FP8, `seq_len=2048`, `grounded` on H200 SXM (analytical simulation)
+
+| B | AR (ms) | `ngram` | `medusa` | `eagle3` | `dflash` | Optimal | Best `$/tok` vs AR |
+| ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: |
+| 1 | 18.47 | 3.73x (M) | 2.48x (M) | 3.93x (M) | 4.39x (M) | `dflash` | 0.23x |
+| 4 | 18.73 | 3.72x (M) | 2.48x (M) | 3.20x (C) | 4.40x (M) | `dflash` | 0.23x |
+| 16 | 19.78 | 3.70x (M) | 1.05x (C) | 0.93x (C) | 2.65x (C) | `ngram` | 0.27x |
+| 32 | 21.18 | 2.98x (C) | 0.57x (C) | 0.50x (C) | 1.42x (C) | `ngram` | 0.34x |
+| 64 | 23.98 | 1.69x (C) | 0.32x (C) | 0.29x (C) | 0.80x (C) | `ngram` | 0.59x |
+| 128 | 29.57 | 1.04x (C) | 0.20x (C) | 0.18x (C) | 0.50x (C) | `ngram` | 0.96x |
+
+### Crossover Batch Size `B*` (first `B` where `speedup < 1.0x`, `llama3_70b`, `seq_len=2048`, `general`; analytical simulation)
+
+| Hardware / Prec | Method | `B=1` Speedup | `B=1` `$/tok` | `B=1` FLOPs/tok | `B=64` Speedup | `B=64` `$/tok` | Crossover `B*` |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| H200 FP8 | `ngram` | 1.13x | 0.88x | 1.41x | 1.11x | 0.90x | B=204 |
+| H200 FP8 | `medusa` | 2.19x | 0.46x | 10.78x | 0.29x | 3.50x | B=15 |
+| H200 FP8 | `eagle3` | 3.36x | 0.30x | 12.65x | 0.24x | 4.09x | B=13 |
+| H200 FP8 | `dflash` | 3.47x | 0.29x | 4.87x | 0.64x | 1.57x | B=37 |
+| GB200 FP8 | `ngram` | 1.13x | 0.88x | 1.41x | 1.09x | 0.91x | >512 |
+| GB200 FP8 | `medusa` | 2.19x | 0.46x | 10.78x | 0.39x | 2.57x | B=21 |
+| GB200 FP8 | `eagle3` | 3.34x | 0.30x | 12.65x | 0.33x | 3.00x | B=18 |
+| GB200 FP8 | `dflash` | 3.47x | 0.29x | 4.87x | 0.87x | 1.15x | B=54 |
+| GB200 FP4 | `ngram` | 1.13x | 0.89x | 1.41x | 1.06x | 0.94x | B=182 |
+| GB200 FP4 | `medusa` | 2.18x | 0.46x | 10.78x | 0.43x | 2.35x | B=24 |
+| GB200 FP4 | `eagle3` | 3.31x | 0.30x | 12.65x | 0.36x | 2.74x | B=20 |
+| GB200 FP4 | `dflash` | 3.46x | 0.29x | 4.87x | 0.95x | 1.05x | B=60 |
+
+### Sensitivity — Padded vs Ragged `ngram` & Compact `eagle3` Tree (H200 FP8, `llama3_70b`, `seq_len=2048`, `general`; analytical simulation)
+
+| Variant | `B=1` | `B=16` | `B=32` | `B=64` | `B=128` | Crossover `B*` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `ngram` (ragged avg V=1.60) | 1.13x | 1.13x | 1.12x | 1.11x | 1.10x | B=204 |
+| `ngram` (padded V=6.00) | 1.13x | 1.13x | 1.02x | 0.58x | 0.36x | B=33 |
+| `eagle3` (static tree-48) | 3.36x | 0.80x | 0.43x | 0.24x | 0.15x | B=13 |
+| `eagle3` (compact tree-8) | 2.80x | 2.81x | 1.78x | 1.04x | 0.65x | B=68 |
+| `dflash` (block-16) | 3.47x | 2.09x | 1.12x | 0.64x | 0.39x | B=37 |
+| `dflash` (block-8) | 3.41x | 3.41x | 2.09x | 1.18x | 0.73x | B=81 |
+
+### CPU Toy Verification Check (executed locally, `n_trials=4000`, `elapsed=2.49s`)
+
+| Check | Formula / Target | Empirical | Error / TV |
+| --- | ---: | ---: | ---: |
+| Chain `exact_speculative_verify` slot-0 marginal | `p[0]` | MC hist | TV=0.0110 |
+| Chain expected `tau` (`K=4`, non-uniform `alpha`) | 4.2387 | 4.2633 | |err|=0.0246 |
+| Uniform `expected_accepted_length(4, 0.8)` identity | 3.3616 | 3.3616 | |err|=0.00e+00 |
+| Tree-node `exact_tree_verify_step` marginal (`b=3`) | `p_node` | MC hist | TV=0.0195 |
+| Tree-node accept prob (`b=3` vs single `b=1`=0.7500) | 0.9794 | 0.9775 | |err|=0.0019 |
+
+---
+
+## 14. MoE Router-Lookahead Prefetch (`moe_prefetch.py`)
+
+## Analytical 3-Tier MoE Router-Lookahead Simulation (not hardware measurement)
+
+Config: `num_experts=384`, `active_k=6`, `expert_size_mb=48.0`, `gpu_slots=32` (1.54 GB/layer), `ram_slots=128` (6.14 GB/layer), `gpu_bw=1000` GB/s, `pcie_bw=32` GB/s (1.50 ms/expert), `nvme_bw=7` GB/s (6.86 ms/expert), `num_layers=12`, `num_tokens=200`, `seed=0`. Backing cache for `router_lookahead`: `lfu`.
+
+Baselines (`lru`, `lfu`, `frequency_prefetch`) aggregate `moe_tiering.simulate_moe_tiering` independently per layer. Asterisk (`*`) on `frequency_prefetch` wasted BW indicates exact combined `(issued - hits) * expert_size_bytes` (unsplit across PCIe/NVMe). `p_hit=1.00` rows show the oracle router ceiling.
+
+### Table 1: Zipf trace, NVMe-constrained (alpha=1.25, ram_slots=128, nvme_bw=7 GB/s, compute_overhead_ms=0.05)
+
+| Policy | d | p_hit | tok/s | vs LRU | GPU Hit | RAM Hit | NVMe Miss | Prefetch Acc | Wasted BW (GB) | Contention (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `lru` | - | - | 9.06 | 1.00x | 60.5% | 21.8% | 17.7% | - | 0.00 | - |
+| `lfu` | - | - | 9.43 | 1.04x | 68.8% | 13.7% | 17.6% | - | 0.00 | - |
+| `frequency_prefetch` | - | - | 9.10 | 1.00x | 67.7% | 14.7% | 17.6% | 19.2% | 40.90* | - |
+| `router_lookahead` | 1 | 0.50 | 3.93 | 0.43x | 84.0% | 7.0% | 9.0% | 24.8% | 554.40 | 26066.2 |
+| `router_lookahead` | 1 | 0.70 | 5.31 | 0.59x | 90.6% | 4.0% | 5.4% | 44.0% | 332.26 | 13946.2 |
+| `router_lookahead` | 1 | 0.85 | 7.19 | 0.79x | 95.2% | 2.0% | 2.8% | 66.0% | 163.82 | 5962.6 |
+| `router_lookahead` | 1 | 0.95 | 9.27 | 1.02x | 98.2% | 0.8% | 1.0% | 86.1% | 56.78 | 1805.9 |
+| `router_lookahead` | 1 | 1.00 | 10.83 | 1.20x | 100.0% | 0.0% | 0.0% | 100.0% | 0.00 | 0.0 |
+| `router_lookahead` | 2 | 0.50 | 3.91 | 0.43x | 83.9% | 7.0% | 9.1% | 24.6% | 556.90 | 31969.6 |
+| `router_lookahead` | 2 | 0.70 | 5.30 | 0.59x | 90.4% | 4.1% | 5.5% | 43.9% | 333.17 | 19463.3 |
+| `router_lookahead` | 2 | 0.85 | 7.29 | 0.80x | 95.4% | 1.9% | 2.7% | 66.0% | 164.35 | 8501.9 |
+| `router_lookahead` | 2 | 0.95 | 9.42 | 1.04x | 98.3% | 0.7% | 0.9% | 86.2% | 57.50 | 2935.5 |
+| `router_lookahead` | 2 | 1.00 | 11.23 | 1.24x | 99.9% | 0.0% | 0.1% | 100.0% | 0.00 | 39.6 |
+
+### Table 2: Temporal-bursty trace, NVMe-constrained (burst_len=24, hot_pool=20, burst_prob=0.85, ram_slots=128, nvme_bw=7 GB/s, compute_overhead_ms=0.05)
+
+| Policy | d | p_hit | tok/s | vs LRU | GPU Hit | RAM Hit | NVMe Miss | Prefetch Acc | Wasted BW (GB) | Contention (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `lru` | - | - | 8.09 | 1.00x | 70.1% | 8.0% | 21.9% | - | 0.00 | - |
+| `lfu` | - | - | 7.18 | 0.89x | 38.5% | 39.3% | 22.2% | - | 0.00 | - |
+| `frequency_prefetch` | - | - | 7.62 | 0.94x | 55.2% | 22.8% | 22.0% | 41.6% | 28.51* | - |
+| `router_lookahead` | 1 | 0.50 | 3.60 | 0.45x | 69.1% | 19.6% | 11.3% | 39.6% | 556.75 | 30607.4 |
+| `router_lookahead` | 1 | 0.70 | 4.72 | 0.58x | 81.3% | 12.1% | 6.6% | 60.6% | 333.46 | 18259.4 |
+| `router_lookahead` | 1 | 0.85 | 6.12 | 0.76x | 91.0% | 5.7% | 3.3% | 79.2% | 164.98 | 9290.5 |
+| `router_lookahead` | 1 | 0.95 | 7.46 | 0.92x | 96.7% | 2.2% | 1.1% | 92.4% | 57.74 | 3427.7 |
+| `router_lookahead` | 1 | 1.00 | 8.38 | 1.04x | 100.0% | 0.0% | 0.0% | 100.0% | 0.00 | 0.0 |
+| `router_lookahead` | 2 | 0.50 | 3.60 | 0.44x | 69.3% | 19.9% | 10.8% | 40.0% | 554.35 | 35990.0 |
+| `router_lookahead` | 2 | 0.70 | 4.74 | 0.59x | 81.2% | 12.0% | 6.8% | 60.5% | 333.31 | 24189.0 |
+| `router_lookahead` | 2 | 0.85 | 6.24 | 0.77x | 90.7% | 5.8% | 3.5% | 79.3% | 162.62 | 13572.5 |
+| `router_lookahead` | 2 | 0.95 | 7.72 | 0.95x | 96.7% | 2.0% | 1.3% | 92.4% | 56.78 | 5910.8 |
+| `router_lookahead` | 2 | 1.00 | 8.79 | 1.09x | 99.9% | 0.0% | 0.1% | 100.0% | 0.00 | 39.6 |
+
+### Table 3: Zipf trace, dual-NVMe warm-RAM compute-overlapped (ram_slots=256, nvme_bw=14 GB/s, compute_overhead_ms=1.50)
+
+| Policy | d | p_hit | tok/s | vs LRU | GPU Hit | RAM Hit | NVMe Miss | Prefetch Acc | Wasted BW (GB) | Contention (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `lru` | - | - | 14.85 | 1.00x | 60.5% | 22.5% | 17.0% | - | 0.00 | - |
+| `lfu` | - | - | 15.65 | 1.05x | 68.8% | 14.2% | 17.0% | - | 0.00 | - |
+| `frequency_prefetch` | - | - | 14.74 | 0.99x | 67.7% | 15.3% | 17.0% | 17.7% | 44.11* | - |
+| `router_lookahead` | 1 | 0.50 | 7.99 | 0.54x | 84.0% | 7.3% | 8.7% | 24.8% | 546.96 | 12167.0 |
+| `router_lookahead` | 1 | 0.70 | 10.62 | 0.72x | 90.6% | 4.2% | 5.2% | 44.0% | 327.98 | 6672.1 |
+| `router_lookahead` | 1 | 0.85 | 13.94 | 0.94x | 95.2% | 2.0% | 2.8% | 66.0% | 161.47 | 2882.5 |
+| `router_lookahead` | 1 | 0.95 | 17.37 | 1.17x | 98.2% | 0.8% | 1.0% | 86.1% | 55.82 | 919.7 |
+| `router_lookahead` | 1 | 1.00 | 19.73 | 1.33x | 100.0% | 0.0% | 0.0% | 100.0% | 0.00 | 0.0 |
+| `router_lookahead` | 2 | 0.50 | 7.95 | 0.54x | 83.9% | 7.3% | 8.8% | 24.6% | 549.46 | 15093.4 |
+| `router_lookahead` | 2 | 0.70 | 10.64 | 0.72x | 90.4% | 4.3% | 5.3% | 43.9% | 328.90 | 9456.5 |
+| `router_lookahead` | 2 | 0.85 | 14.36 | 0.97x | 95.4% | 2.0% | 2.6% | 66.0% | 161.57 | 4448.9 |
+| `router_lookahead` | 2 | 0.95 | 18.13 | 1.22x | 98.3% | 0.8% | 0.9% | 86.2% | 56.21 | 1581.1 |
+| `router_lookahead` | 2 | 1.00 | 21.10 | 1.42x | 99.9% | 0.0% | 0.1% | 100.0% | 0.00 | 19.1 |
+
+### Table 4: Zipf ablation at d=1 (ram_slots=128, compute_overhead_ms=0.05, vs eager uniform-mispred)
+
+| Variant | p_hit | tok/s | GPU Hit | RAM Hit | NVMe Miss | Prefetch Acc | Wasted BW (GB) | Contention (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| eager / uniform | 0.50 | 3.93 | 84.0% | 7.0% | 9.0% | 24.8% | 554.40 | 26066.2 |
+| bus_idle_only / uniform | 0.50 | 8.77 | 70.7% | 12.2% | 17.1% | 26.2% | 58.99 | 1959.7 |
+| eager / marginal | 0.50 | 5.95 | 84.3% | 6.8% | 8.9% | 35.0% | 308.59 | 14088.4 |
+| nvme_to_ram only / uniform | 0.50 | 3.93 | 75.4% | 15.6% | 9.0% | 24.8% | 320.64 | 25937.4 |
+| eager / uniform | 0.70 | 5.31 | 90.6% | 4.0% | 5.4% | 44.0% | 332.26 | 13946.2 |
+| bus_idle_only / uniform | 0.70 | 9.03 | 72.6% | 11.0% | 16.4% | 48.1% | 43.87 | 1719.0 |
+| eager / marginal | 0.70 | 7.17 | 90.7% | 3.9% | 5.4% | 56.4% | 185.52 | 8653.6 |
+| nvme_to_ram only / uniform | 0.70 | 5.32 | 78.4% | 16.2% | 5.4% | 44.0% | 191.86 | 13855.1 |
+
+---
+
+## 15. CacheBlend Non-Prefix KV Reuse (`kv_blend.py`)
+
+# CacheBlend / LMCache Non-Prefix KV Reuse Benchmark
+
+## 1. Real CPU PyTorch Attention Accuracy (4 layers, d=64, 4 heads)
+
+Workload: `[docA(64), docB(64), docC(64), query(16)]` (`N_ctx=192`, `N_q=16`), averaged over 3 seeds (`[0, 1, 2]`), `deviation_metric='l1'`, `check_layer=1`, `update_check_layer_all=False` (strict KV-update budget parity with `random` and `boundary`). Structured RAG inputs inject 3 shared entity vectors across chunks. Final-KV metrics compare the full `(K, V)` cache at the last layer apples-to-apples across every strategy.
+
+| Strategy | Recomp % | Query Cos Sim | Query Max Abs Err | Query Rel L2 Err | Final-Attn Q Cos | Final-Attn Q Rel L2 | Final-KV Cos Sim | Final-KV Rel L2 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Full recompute (exact) | 100% | 1.00000 | 0.00000 | 0.00000 | 1.00000 | 0.00000 | 1.00000 | 0.00000 |
+| Naive concat (no re-RoPE) | 0% | 0.99741 | 0.29649 | 0.06822 | 0.79618 | 0.62647 | 0.70892 | 0.76495 |
+| Naive concat (re-RoPE, 0%) | 0% | 0.99972 | 0.08991 | 0.02256 | 0.95192 | 0.30135 | 0.98725 | 0.15598 |
+| Random (5%) | 5% | 0.99974 | 0.08814 | 0.02178 | 0.95552 | 0.29036 | 0.98766 | 0.15325 |
+| Random (10%) | 10% | 0.99976 | 0.08461 | 0.02078 | 0.95927 | 0.27902 | 0.98833 | 0.14900 |
+| Random (15%) | 15% | 0.99978 | 0.08317 | 0.01998 | 0.96177 | 0.27121 | 0.98874 | 0.14637 |
+| Random (25%) | 25% | 0.99982 | 0.07708 | 0.01804 | 0.96864 | 0.24689 | 0.98995 | 0.13782 |
+| Boundary/EPIC (5%) | 5% | 0.99980 | 0.07502 | 0.01897 | 0.96647 | 0.25025 | 0.99188 | 0.12484 |
+| Boundary/EPIC (10%) | 10% | 0.99984 | 0.06760 | 0.01663 | 0.97348 | 0.21940 | 0.99357 | 0.11073 |
+| Boundary/EPIC (15%) | 15% | 0.99988 | 0.05839 | 0.01450 | 0.98009 | 0.19151 | 0.99508 | 0.09743 |
+| Boundary/EPIC (25%) | 25% | 0.99992 | 0.04600 | 0.01178 | 0.98708 | 0.15617 | 0.99666 | 0.08064 |
+| CacheBlend HKVD (5%) | 5% | 0.99980 | 0.07342 | 0.01905 | 0.96632 | 0.25110 | 0.99194 | 0.12455 |
+| CacheBlend HKVD (10%) | 10% | 0.99985 | 0.06449 | 0.01634 | 0.97428 | 0.21666 | 0.99375 | 0.10901 |
+| CacheBlend HKVD (15%) | 15% | 0.99988 | 0.05631 | 0.01462 | 0.97930 | 0.19501 | 0.99497 | 0.09818 |
+| CacheBlend HKVD (25%) | 25% | 0.99992 | 0.04801 | 0.01178 | 0.98694 | 0.15670 | 0.99650 | 0.08179 |
+
+Mean standalone-vs-full L1 KV deviation per layer (after RoPE re-alignment): L0=0.000000, L1=0.081002, L2=0.116290, L3=0.146507 (L0 is ~0 because RoPE re-alignment makes token-wise layer-0 KV exact; cross-chunk deviation emerges at L1+).
+At 15% budget, HKVD selects mean docA/docB/docC split = 0.0/13.7/15.3 tokens (0 from exact-prefix `docA`), with 85.1% overlap with EPIC/Boundary leading tokens.
+
+### 1b. Check-Layer Free-KV-Update Ablation (real CPU PyTorch)
+
+CacheBlend projects fresh K/V for all context tokens at `check_layer=1` to score HKVD; reusing those already-computed K/V values at L1 (`update_check_layer_all=True`) adds zero FLOPs.
+
+| Strategy | Recomp % | Query Cos Sim | Query Max Abs Err | Query Rel L2 Err | Final-Attn Q Cos | Final-KV Rel L2 |
+|---|---:|---:|---:|---:|---:|---:|
+| HKVD + free L1 KV update | 5% | 0.99982 | 0.06746 | 0.01797 | 0.96655 | 0.12454 |
+| HKVD + free L1 KV update | 10% | 0.99986 | 0.05714 | 0.01537 | 0.97448 | 0.10900 |
+| HKVD + free L1 KV update | 15% | 0.99989 | 0.05082 | 0.01378 | 0.97947 | 0.09818 |
+| HKVD + free L1 KV update | 25% | 0.99993 | 0.04336 | 0.01108 | 0.98704 | 0.08178 |
+
+## 2. Analytical TTFT Speedup (analytical simulation, not hardware measurement)
+
+Model: `llama3_70b` (FP8, `80` layers, `70.6 GB` weights, `160 KiB/tok` KV) on `h200` (141 GB HBM @ `4800 GB/s`, RAM `380 GB/s`, NVMe `12 GB/s`, FP8 `1979 TFLOPS`; `COMPUTE_EFFICIENCY=0.6`, `MEMORY_EFFICIENCY=0.8`). Prompt: `N_ctx=24576` cached (3 x 8192-token docs, `4.03 GB` KV) + `N_q=512` query (`N=25088`, `74.7 GB` total — fits in H200 HBM), `B=1`.
+
+| Tier | Recomp % | Check OH | Full TTFT (ms) | Compute (ms) | Fetch (ms) | Serial TTFT (ms) | Serial Spd | Pipe TTFT (ms) | Pipe Spd | Hidden |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---|
+| HBM | 0% | no | 3678.1 | 89.0 | 0.0 | 89.0 | 41.35x | 89.0 | 41.35x | n/a |
+| HBM | 5% | yes | 3678.1 | 311.7 | 0.0 | 311.7 | 11.80x | 311.7 | 11.80x | n/a |
+| HBM | 10% | yes | 3678.1 | 488.9 | 0.0 | 488.9 | 7.52x | 488.9 | 7.52x | n/a |
+| HBM | 15% | yes | 3678.1 | 666.2 | 0.0 | 666.2 | 5.52x | 666.2 | 5.52x | n/a |
+| HBM | 25% | yes | 3678.1 | 1020.6 | 0.0 | 1020.6 | 3.60x | 1020.6 | 3.60x | n/a |
+| RAM | 0% | no | 3678.1 | 89.0 | 13.2 | 102.2 | 35.99x | 89.1 | 41.27x | fetch |
+| RAM | 5% | yes | 3678.1 | 311.7 | 13.2 | 325.0 | 11.32x | 311.9 | 11.79x | fetch |
+| RAM | 10% | yes | 3678.1 | 488.9 | 13.2 | 502.2 | 7.32x | 489.1 | 7.52x | fetch |
+| RAM | 15% | yes | 3678.1 | 666.2 | 13.2 | 679.4 | 5.41x | 666.3 | 5.52x | fetch |
+| RAM | 25% | yes | 3678.1 | 1020.6 | 13.2 | 1033.8 | 3.56x | 1020.8 | 3.60x | fetch |
+| NVME | 0% | no | 3678.1 | 89.0 | 419.4 | 508.4 | 7.23x | 420.5 | 8.75x | compute |
+| NVME | 5% | yes | 3678.1 | 311.7 | 419.4 | 731.2 | 5.03x | 423.3 | 8.69x | compute |
+| NVME | 10% | yes | 3678.1 | 488.9 | 419.4 | 908.4 | 4.05x | 494.2 | 7.44x | fetch |
+| NVME | 15% | yes | 3678.1 | 666.2 | 419.4 | 1085.6 | 3.39x | 671.4 | 5.48x | fetch |
+| NVME | 25% | yes | 3678.1 | 1020.6 | 419.4 | 1440.0 | 2.55x | 1025.8 | 3.59x | fetch |
+
+> **Note**: Analytical simulation assumes 100% cache hit on `N_ctx=24576`, ignores kernel launch/scatter overhead and hash lookup, and uses host `ram_bw_gbs` from `hw_sim.py` (discrete PCIe Gen5 x16 hosts see lower ~50-64 GB/s CPU->GPU copy bandwidth). All TTFT rows are **analytical simulation, not hardware measurement**.
+
+---
+
+## 16. Disaggregated KV Transfer & Pipelining (`kv_transfer.py`)
+
+# Disaggregated KV-Cache Transfer Model (Analytical Simulation, Not Hardware Measurement)
+
+> **Disclaimer:** Every value below is an **analytical simulation, not hardware measurement**,
+> combining `hw_sim.estimate_roofline` prefill compute times with first-order protocol, chunking,
+> framing, staging-hop, and layer-wise pipeline models.
+> Payloads are reported in decimal MB (`1e6 bytes`); for `llama3_70b` FP16 at 128K (`131,072` tokens),
+> `42,949.67 MB` equals `40.00 GiB`.
+
+## 1. Transport Fabric Assumptions (Unidirectional per Link)
+
+| Transport | Raw GB/s | Util | Header Frac | Eff GB/s | Handshake (µs) | Per-Chunk (µs/hop) | Max Chunk (MB) | Hops |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `nvlink` | 900.000 | 0.88 | 0.01 | 784.16 | 10 | 4 | 64 | 1 |
+| `ib_400g` | 50.000 | 0.90 | 0.03 | 43.69 | 60 | 12 | 64 | 1 |
+| `rocev2_100g` | 12.500 | 0.85 | 0.05 | 10.12 | 120 | 20 | 32 | 1 |
+| `tcp_25g` | 3.125 | 0.78 | 0.06 | 2.30 | 350 | 45 | 8 | 3 (D2H/W/H2D) |
+| `pcie_gen5_x16` | 64.000 | 0.82 | 0.04 | 50.46 | 25 | 8 | 64 | 1 |
+| `host_ddr5_staging` | 64.000 | 0.70 | 0.04 | 43.08 | 180 | 18 | 32 | 2 |
+
+## 2. Context-Length & Transport Sweep (`llama3_70b`, `fp16`, `1x gb200_nvl72_gpu`, `hbm_only`)
+
+Blocking = transfer starts after prefill finishes. Pipelined = layer-wise async transfer overlapped with prefill compute.
+
+| Ctx | KV Payload (MB) | Prefill (ms) | Transport | Block Xfer (ms) | Block Exposed (ms) | Block % TTFT | Pipe Exposed (ms) | Pipe % TTFT | Hidden % |
+|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|
+| 4K | 1,342.18 | 444.70 | `nvlink` | 2.04 | 2.04 | 0.46% | 0.03 | 0.01% | 98.8% |
+| 4K | 1,342.18 | 444.70 | `ib_400g` | 31.74 | 31.74 | 6.66% | 0.40 | 0.09% | 98.8% |
+| 4K | 1,342.18 | 444.70 | `rocev2_100g` | 134.36 | 134.36 | 23.20% | 1.68 | 0.38% | 98.8% |
+| 4K | 1,342.18 | 444.70 | `tcp_25g` | 595.51 | 595.51 | 57.25% | 156.02 | 25.97% | 73.8% |
+| 4K | 1,342.18 | 444.70 | `pcie_gen5_x16` | 27.26 | 27.26 | 5.78% | 0.34 | 0.08% | 98.8% |
+| 4K | 1,342.18 | 444.70 | `host_ddr5_staging` | 33.19 | 33.19 | 6.94% | 0.81 | 0.18% | 97.5% |
+| 16K | 5,368.71 | 1,974.27 | `nvlink` | 7.50 | 7.50 | 0.38% | 0.09 | 0.00% | 98.8% |
+| 16K | 5,368.71 | 1,974.27 | `ib_400g` | 124.86 | 124.86 | 5.95% | 1.56 | 0.08% | 98.8% |
+| 16K | 5,368.71 | 1,974.27 | `rocev2_100g` | 535.47 | 535.47 | 21.34% | 6.69 | 0.34% | 98.8% |
+| 16K | 5,368.71 | 1,974.27 | `tcp_25g` | 2,370.18 | 2,370.18 | 54.56% | 420.24 | 17.55% | 82.3% |
+| 16K | 5,368.71 | 1,974.27 | `pcie_gen5_x16` | 107.70 | 107.70 | 5.17% | 1.35 | 0.07% | 98.8% |
+| 16K | 5,368.71 | 1,974.27 | `host_ddr5_staging` | 130.74 | 130.74 | 6.21% | 3.22 | 0.16% | 97.5% |
+| 64K | 21,474.84 | 11,024.58 | `nvlink` | 29.00 | 29.00 | 0.26% | 0.36 | 0.00% | 98.8% |
+| 64K | 21,474.84 | 11,024.58 | `ib_400g` | 496.40 | 496.40 | 4.31% | 6.20 | 0.06% | 98.8% |
+| 64K | 21,474.84 | 11,024.58 | `rocev2_100g` | 2,136.74 | 2,136.74 | 16.23% | 26.71 | 0.24% | 98.8% |
+| 64K | 21,474.84 | 11,024.58 | `tcp_25g` | 9,472.46 | 9,472.46 | 46.21% | 129.18 | 1.16% | 98.6% |
+| 64K | 21,474.84 | 11,024.58 | `pcie_gen5_x16` | 428.79 | 428.79 | 3.74% | 5.36 | 0.05% | 98.8% |
+| 64K | 21,474.84 | 11,024.58 | `host_ddr5_staging` | 518.06 | 518.06 | 4.49% | 12.79 | 0.12% | 97.5% |
+| 128K | 42,949.67 | 30,389.16 | `nvlink` | 57.66 | 57.66 | 0.19% | 0.72 | 0.00% | 98.8% |
+| 128K | 42,949.67 | 30,389.16 | `ib_400g` | 991.77 | 991.77 | 3.16% | 12.40 | 0.04% | 98.8% |
+| 128K | 42,949.67 | 30,389.16 | `rocev2_100g` | 4,271.76 | 4,271.76 | 12.32% | 53.40 | 0.18% | 98.8% |
+| 128K | 42,949.67 | 30,389.16 | `tcp_25g` | 18,944.57 | 18,944.57 | 38.40% | 258.35 | 0.84% | 98.6% |
+| 128K | 42,949.67 | 30,389.16 | `pcie_gen5_x16` | 856.92 | 856.92 | 2.74% | 10.71 | 0.04% | 98.8% |
+| 128K | 42,949.67 | 30,389.16 | `host_ddr5_staging` | 1,034.48 | 1,034.48 | 3.29% | 25.54 | 0.08% | 97.5% |
+
+## 3. Serialization / Quantization Sweep (`FP16` vs. `FP8` vs. `MLA-FP8` at 16K & 128K)
+
+Note: `llama3_70b` is native GQA-8 (`mla=1`). `deepseek_v4_1_flash_763b_a16b` is modeled on an `8x GB200` node proxy (`tp_efficiency=0.85`, 1,536 GB HBM3e so FP8 weights fit without host offload); `fp8 (no MLA)` is a counterfactual `mla=1` ablation. `Cast+Dequant` reports total per-GPU HBM cast+dequant work (pipelined per layer). Wire-cast rows model FP16-resident prefill (`bf16` compute) cast to FP8 on the wire, which doubles prefill compute time relative to native FP8.
+
+| Model / Node | Format | Ctx | KV Payload (MB) | Transport | Block Xfer (ms) | Block % TTFT | Pipe Exposed (ms) | Pipe % TTFT | Cast+Dequant (ms) |
+|---|---|---:|---:|---|---:|---:|---:|---:|---:|
+| L3-70B (1x GB200) | FP16 | 16K | 5,368.71 | `ib_400g` | 124.86 | 5.95% | 1.56 | 0.08% | 0.00 |
+| L3-70B (1x GB200) | FP8 native | 16K | 2,726.30 | `ib_400g` | 63.42 | 6.04% | 0.79 | 0.08% | 0.00 |
+| L3-70B (1x GB200) | FP8 wire-cast | 16K | 2,726.30 | `ib_400g` | 63.45 | 3.11% | 0.82 | 0.04% | 2.52 |
+| DSv4.1-763B (8x GB200*) | FP8 (no MLA, mla=1) | 16K | 2,078.80 | `ib_400g` | 48.37 | 53.92% | 7.65 | 15.61% | 0.00 |
+| DSv4.1-763B (8x GB200*) | MLA-FP8 (mla=8) | 16K | 259.85 | `ib_400g` | 6.74 | 14.02% | 0.11 | 0.26% | 0.00 |
+| DSv4.1-763B (8x GB200*) | MLA-FP8 wire-cast | 16K | 259.85 | `ib_400g` | 6.74 | 7.54% | 0.11 | 0.13% | 0.04 |
+| L3-70B (1x GB200) | FP16 | 16K | 5,368.71 | `rocev2_100g` | 535.47 | 21.34% | 6.69 | 0.34% | 0.00 |
+| L3-70B (1x GB200) | FP8 native | 16K | 2,726.30 | `rocev2_100g` | 272.74 | 21.65% | 3.41 | 0.34% | 0.00 |
+| L3-70B (1x GB200) | FP8 wire-cast | 16K | 2,726.30 | `rocev2_100g` | 272.77 | 12.14% | 3.44 | 0.17% | 2.52 |
+| DSv4.1-763B (8x GB200*) | FP8 (no MLA, mla=1) | 16K | 2,078.80 | `rocev2_100g` | 207.99 | 83.42% | 167.21 | 80.18% | 0.00 |
+| DSv4.1-763B (8x GB200*) | MLA-FP8 (mla=8) | 16K | 259.85 | `rocev2_100g` | 27.02 | 39.52% | 0.44 | 1.06% | 0.00 |
+| DSv4.1-763B (8x GB200*) | MLA-FP8 wire-cast | 16K | 259.85 | `rocev2_100g` | 27.02 | 24.63% | 0.44 | 0.53% | 0.04 |
+| L3-70B (1x GB200) | FP16 | 16K | 5,368.71 | `tcp_25g` | 2,370.18 | 54.56% | 420.24 | 17.55% | 0.00 |
+| L3-70B (1x GB200) | FP8 native | 16K | 2,726.30 | `tcp_25g` | 1,205.33 | 54.98% | 230.18 | 18.91% | 0.00 |
+| L3-70B (1x GB200) | FP8 wire-cast | 16K | 2,726.30 | `tcp_25g` | 1,205.36 | 37.91% | 16.47 | 0.83% | 2.52 |
+| DSv4.1-763B (8x GB200*) | FP8 (no MLA, mla=1) | 16K | 2,078.80 | `tcp_25g` | 919.48 | 95.70% | 878.46 | 95.51% | 0.00 |
+| DSv4.1-763B (8x GB200*) | MLA-FP8 (mla=8) | 16K | 259.85 | `tcp_25g` | 116.27 | 73.77% | 75.26 | 64.54% | 0.00 |
+| DSv4.1-763B (8x GB200*) | MLA-FP8 wire-cast | 16K | 259.85 | `tcp_25g` | 116.27 | 58.44% | 34.60 | 29.50% | 0.04 |
+| L3-70B (1x GB200) | FP16 | 16K | 5,368.71 | `host_ddr5_staging` | 130.74 | 6.21% | 3.22 | 0.16% | 0.00 |
+| L3-70B (1x GB200) | FP8 native | 16K | 2,726.30 | `host_ddr5_staging` | 67.18 | 6.37% | 1.65 | 0.17% | 0.00 |
+| L3-70B (1x GB200) | FP8 wire-cast | 16K | 2,726.30 | `host_ddr5_staging` | 67.21 | 3.29% | 1.69 | 0.09% | 2.52 |
+| DSv4.1-763B (8x GB200*) | FP8 (no MLA, mla=1) | 16K | 2,078.80 | `host_ddr5_staging` | 51.46 | 55.45% | 10.62 | 20.43% | 0.00 |
+| DSv4.1-763B (8x GB200*) | MLA-FP8 (mla=8) | 16K | 259.85 | `host_ddr5_staging` | 7.43 | 15.23% | 0.23 | 0.56% | 0.00 |
+| DSv4.1-763B (8x GB200*) | MLA-FP8 wire-cast | 16K | 259.85 | `host_ddr5_staging` | 7.43 | 8.24% | 0.23 | 0.28% | 0.04 |
+| L3-70B (1x GB200) | FP16 | 128K | 42,949.67 | `ib_400g` | 991.77 | 3.16% | 12.40 | 0.04% | 0.00 |
+| L3-70B (1x GB200) | FP8 native | 128K | 21,810.38 | `ib_400g` | 504.08 | 3.21% | 6.30 | 0.04% | 0.00 |
+| L3-70B (1x GB200) | FP8 wire-cast | 128K | 21,810.38 | `ib_400g` | 504.33 | 1.63% | 6.55 | 0.02% | 20.13 |
+| DSv4.1-763B (8x GB200*) | FP8 (no MLA, mla=1) | 128K | 16,630.42 | `ib_400g` | 384.37 | 26.86% | 6.30 | 0.60% | 0.00 |
+| DSv4.1-763B (8x GB200*) | MLA-FP8 (mla=8) | 128K | 2,078.80 | `ib_400g` | 48.37 | 4.42% | 0.79 | 0.08% | 0.00 |
+| DSv4.1-763B (8x GB200*) | MLA-FP8 wire-cast | 128K | 2,078.80 | `ib_400g` | 48.38 | 2.26% | 0.80 | 0.04% | 0.28 |
+| L3-70B (1x GB200) | FP16 | 128K | 42,949.67 | `rocev2_100g` | 4,271.76 | 12.32% | 53.40 | 0.18% | 0.00 |
+| L3-70B (1x GB200) | FP8 native | 128K | 21,810.38 | `rocev2_100g` | 2,169.90 | 12.50% | 27.12 | 0.18% | 0.00 |
+| L3-70B (1x GB200) | FP8 wire-cast | 128K | 21,810.38 | `rocev2_100g` | 2,170.15 | 6.67% | 27.37 | 0.09% | 20.13 |
+| DSv4.1-763B (8x GB200*) | FP8 (no MLA, mla=1) | 128K | 16,630.42 | `rocev2_100g` | 1,654.58 | 61.25% | 624.88 | 37.38% | 0.00 |
+| DSv4.1-763B (8x GB200*) | MLA-FP8 (mla=8) | 128K | 2,078.80 | `rocev2_100g` | 207.99 | 16.58% | 3.41 | 0.32% | 0.00 |
+| DSv4.1-763B (8x GB200*) | MLA-FP8 wire-cast | 128K | 2,078.80 | `rocev2_100g` | 208.00 | 9.04% | 3.41 | 0.16% | 0.28 |
+| L3-70B (1x GB200) | FP16 | 128K | 42,949.67 | `tcp_25g` | 18,944.57 | 38.40% | 258.35 | 0.84% | 0.00 |
+| L3-70B (1x GB200) | FP8 native | 128K | 21,810.38 | `tcp_25g` | 9,622.16 | 38.77% | 131.22 | 0.86% | 0.00 |
+| L3-70B (1x GB200) | FP8 wire-cast | 128K | 21,810.38 | `tcp_25g` | 9,622.41 | 24.05% | 131.47 | 0.43% | 20.13 |
+| DSv4.1-763B (8x GB200*) | FP8 (no MLA, mla=1) | 128K | 16,630.42 | `tcp_25g` | 7,339.61 | 87.52% | 6,309.69 | 85.77% | 0.00 |
+| DSv4.1-763B (8x GB200*) | MLA-FP8 (mla=8) | 128K | 2,078.80 | `tcp_25g` | 919.48 | 46.76% | 16.44 | 1.55% | 0.00 |
+| DSv4.1-763B (8x GB200*) | MLA-FP8 wire-cast | 128K | 2,078.80 | `tcp_25g` | 919.48 | 30.52% | 16.44 | 0.78% | 0.28 |
+| L3-70B (1x GB200) | FP16 | 128K | 42,949.67 | `host_ddr5_staging` | 1,034.48 | 3.29% | 25.54 | 0.08% | 0.00 |
+| L3-70B (1x GB200) | FP8 native | 128K | 21,810.38 | `host_ddr5_staging` | 525.94 | 3.35% | 12.98 | 0.09% | 0.00 |
+| L3-70B (1x GB200) | FP8 wire-cast | 128K | 21,810.38 | `host_ddr5_staging` | 526.19 | 1.70% | 13.23 | 0.04% | 20.13 |
+| DSv4.1-763B (8x GB200*) | FP8 (no MLA, mla=1) | 128K | 16,630.42 | `host_ddr5_staging` | 402.62 | 27.78% | 12.98 | 1.23% | 0.00 |
+| DSv4.1-763B (8x GB200*) | MLA-FP8 (mla=8) | 128K | 2,078.80 | `host_ddr5_staging` | 51.46 | 4.69% | 1.65 | 0.16% | 0.00 |
+| DSv4.1-763B (8x GB200*) | MLA-FP8 wire-cast | 128K | 2,078.80 | `host_ddr5_staging` | 51.47 | 2.40% | 1.66 | 0.08% | 0.28 |
+
+## 4. Multi-GPU Prefill Node Sensitivity (`llama3_70b`, `fp16`, `8x GB200`, `tp_efficiency=0.85`)
+
+Faster TP=8 prefill shrinks compute time per layer (~6.8x), exposing slow fabrics and highlighting layer-wise pipelining gains.
+
+| Ctx | KV Payload (MB) | Prefill (ms) | Transport | Block Xfer (ms) | Block Exposed (ms) | Block % TTFT | Pipe Exposed (ms) | Pipe % TTFT | Hidden % |
+|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|
+| 4K | 1,342.18 | 65.40 | `nvlink` | 2.04 | 2.04 | 3.03% | 0.03 | 0.04% | 98.8% |
+| 4K | 1,342.18 | 65.40 | `ib_400g` | 31.74 | 31.74 | 32.68% | 0.40 | 0.60% | 98.8% |
+| 4K | 1,342.18 | 65.40 | `rocev2_100g` | 134.36 | 134.36 | 67.26% | 69.66 | 51.58% | 48.2% |
+| 4K | 1,342.18 | 65.40 | `tcp_25g` | 595.51 | 595.51 | 90.11% | 530.58 | 89.03% | 10.9% |
+| 4K | 1,342.18 | 65.40 | `pcie_gen5_x16` | 27.26 | 27.26 | 29.42% | 0.34 | 0.52% | 98.8% |
+| 4K | 1,342.18 | 65.40 | `host_ddr5_staging` | 33.19 | 33.19 | 33.66% | 0.81 | 1.23% | 97.5% |
+| 16K | 5,368.71 | 290.33 | `nvlink` | 7.50 | 7.50 | 2.52% | 0.09 | 0.03% | 98.8% |
+| 16K | 5,368.71 | 290.33 | `ib_400g` | 124.86 | 124.86 | 30.07% | 1.56 | 0.53% | 98.8% |
+| 16K | 5,368.71 | 290.33 | `rocev2_100g` | 535.47 | 535.47 | 64.84% | 248.65 | 46.13% | 53.6% |
+| 16K | 5,368.71 | 290.33 | `tcp_25g` | 2,370.18 | 2,370.18 | 89.09% | 2,083.13 | 87.77% | 12.1% |
+| 16K | 5,368.71 | 290.33 | `pcie_gen5_x16` | 107.70 | 107.70 | 27.06% | 1.35 | 0.46% | 98.8% |
+| 16K | 5,368.71 | 290.33 | `host_ddr5_staging` | 130.74 | 130.74 | 31.05% | 3.22 | 1.10% | 97.5% |
+| 64K | 21,474.84 | 1,621.26 | `nvlink` | 29.00 | 29.00 | 1.76% | 0.36 | 0.02% | 98.8% |
+| 64K | 21,474.84 | 1,621.26 | `ib_400g` | 496.40 | 496.40 | 23.44% | 6.20 | 0.38% | 98.8% |
+| 64K | 21,474.84 | 1,621.26 | `rocev2_100g` | 2,136.74 | 2,136.74 | 56.86% | 535.62 | 24.83% | 74.9% |
+| 64K | 21,474.84 | 1,621.26 | `tcp_25g` | 9,472.46 | 9,472.46 | 85.39% | 7,871.12 | 82.92% | 16.9% |
+| 64K | 21,474.84 | 1,621.26 | `pcie_gen5_x16` | 428.79 | 428.79 | 20.92% | 5.36 | 0.33% | 98.8% |
+| 64K | 21,474.84 | 1,621.26 | `host_ddr5_staging` | 518.06 | 518.06 | 24.22% | 12.79 | 0.78% | 97.5% |
+| 128K | 42,949.67 | 4,468.99 | `nvlink` | 57.66 | 57.66 | 1.27% | 0.72 | 0.02% | 98.8% |
+| 128K | 42,949.67 | 4,468.99 | `ib_400g` | 991.77 | 991.77 | 18.16% | 12.40 | 0.28% | 98.8% |
+| 128K | 42,949.67 | 4,468.99 | `rocev2_100g` | 4,271.76 | 4,271.76 | 48.87% | 53.40 | 1.18% | 98.8% |
+| 128K | 42,949.67 | 4,468.99 | `tcp_25g` | 18,944.57 | 18,944.57 | 80.91% | 14,531.09 | 76.48% | 23.3% |
+| 128K | 42,949.67 | 4,468.99 | `pcie_gen5_x16` | 856.92 | 856.92 | 16.09% | 10.71 | 0.24% | 98.8% |
+| 128K | 42,949.67 | 4,468.99 | `host_ddr5_staging` | 1,034.48 | 1,034.48 | 18.80% | 25.54 | 0.57% | 97.5% |
+
+## 5. Per-Layer Chunking & Protocol Overhead (`llama3_70b`, `fp16`, `128K`, blocking)
+
+Layer payload is `536.87 MB` (`512 MiB`). Small chunk/block sizes multiply descriptor/posting overhead.
+
+| Transport | Chunk (MB) | Chunks/Layer | Total Chunks | Wire (ms) | Chunk Overhead (ms) | Total Xfer (ms) | Overhead Share |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `ib_400g` | 0.25 | 2,148 | 171,840 | 983.07 | 2,062.08 | 3,045.21 | 67.7% |
+| `ib_400g` | 1.00 | 537 | 42,960 | 983.07 | 515.52 | 1,498.65 | 34.4% |
+| `ib_400g` | 8.00 | 68 | 5,440 | 983.07 | 65.28 | 1,048.41 | 6.2% |
+| `ib_400g` | 64.00 | 9 | 720 | 983.07 | 8.64 | 991.77 | 0.9% |
+| `ib_400g` | 537.00 | 1 | 80 | 983.07 | 0.96 | 984.09 | 0.1% |
+| `rocev2_100g` | 0.25 | 2,148 | 171,840 | 4,244.44 | 3,436.80 | 7,681.36 | 44.7% |
+| `rocev2_100g` | 1.00 | 537 | 42,960 | 4,244.44 | 859.20 | 5,103.76 | 16.8% |
+| `rocev2_100g` | 8.00 | 68 | 5,440 | 4,244.44 | 108.80 | 4,353.36 | 2.5% |
+| `rocev2_100g` | 64.00 | 9 | 720 | 4,244.44 | 14.40 | 4,258.96 | 0.3% |
+| `rocev2_100g` | 537.00 | 1 | 80 | 4,244.44 | 1.60 | 4,246.16 | 0.0% |
+
+---
+
+## 17. Edge Deployment Planner (`edge_planner.py`)
+
+# Edge Deployment Planner Report (Analytical Simulation)
+
+> **Disclaimer:** Every number below is an **analytical simulation, not hardware measurement**, derived from approximate published hardware specifications, model architecture dimensions, and first-order memory/bandwidth roofline equations.
+> Global constants: `COMPUTE_EFFICIENCY=0.60`, `MEMORY_EFFICIENCY=0.80`, `RAM_OFFLOAD_EFFICIENCY=0.75`, `NVME_OFFLOAD_EFFICIENCY=0.45` (mobile sustained BW factor `0.70`).
+
+## 1. Edge Hardware Profiles
+
+| Device | Fast Mem (GB) | OS Resv (GB) | Runtime Buf (GB) | Usable Fast (GB) | Usable RAM (GB) | Peak Fast BW (GB/s) | Sustained BW (GB/s) | Storage Peak (GB/s) | Compute Proxy (TFLOPS/TOPS) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| Apple M4 Max (128 GB) | 128 | 32.0 | 1.5 | 96.0 | 0.0 | 546.0 | 436.8 | 7.0 (NVMe) | 54.0 BF16 (no native FP8/FP4) |
+| Consumer 12 GB VRAM + 64 GB DDR5 + NVMe | 12 | 0.5 | 0.8 | 11.5 | 56.0 | 504.0 | 403.2 | 7.0 (NVMe) | 58 BF16 / 116 FP8 |
+| NVIDIA RTX A6000 (48 GB) | 48 | 0.5 | 1.2 | 47.5 | 112.0 | 768.0 | 614.4 | 7.0 (NVMe) | 154.8 BF16 (no native FP8/FP4) |
+| Mobile Phone NPU (12 GB LPDDR5X) | 12 | 5.5 | 0.8 | 6.5 | 0.0 | 76.8 | 53.8 | 4.2 (UFS 4.0) | 45 TOPS INT8/4 (Adreno 6.1 FP16) |
+
+## 2. Model Matrix & KV Cache Scaling (`q4_nvfp4`, batch=1)
+
+| Model | Total / Active (B) | KV Mode | Q4 Weights (GB) | KV 4K (GB) | KV 32K (GB) | KV 128K (GB) |
+|---|---:|---|---:|---:|---:|---:|
+| Qwen2.5 1.5B | 1.54 / 1.54 | `gqa` | 0.87 | 0.029 | 0.235 | 0.940 |
+| Llama-3.2 3B | 3.21 / 3.21 | `gqa` | 1.81 | 0.117 | 0.940 | 3.758 |
+| Llama-3.1 8B | 8.03 / 8.03 | `gqa` | 4.52 | 0.134 | 1.074 | 4.295 |
+| Gemma-4 26B-A4B | 25.20 / 3.80 | `hybrid_swa_gqa` | 14.17 | 0.063 | 0.136 | 0.388 |
+| Qwen3 32B | 32.80 / 32.80 | `gqa` | 18.45 | 0.268 | 2.147 | 8.590 |
+| Llama-3 70B | 70.60 / 70.60 | `gqa` | 39.71 | 0.336 | 2.684 | 10.737 |
+| DeepSeek-V4.1-Flash 763B-A16B | 763.00 / 16.00 | `mla` | 429.19 | 0.032 | 0.256 | 1.023 |
+
+## 3. Cross-Device Fit & Decode `tok/s` at `Q4/NVFP4` (4K / 32K / 128K)
+
+Tags: `FIT` = fast memory only (VRAM / unified), `RAM` = VRAM -> DDR5 spill, `NVMe` = VRAM -> DDR5 -> NVMe spill, `FLASH` = unified memory -> SSD/UFS spill.
+
+| Model | Ctx | Req Mem (GB) | M4 Max 128GB | RTX 12GB+64GB | RTX A6000 48GB | Phone NPU 12GB |
+|---|---:|---:|---:|---:|---:|---:|
+| Qwen2.5 1.5B | 4K | 0.92 | 488 (FIT) | 450 (FIT) | 686 (FIT) | 60.0 (FIT) |
+| Qwen2.5 1.5B | 32K | 1.13 | 397 (FIT) | 366 (FIT) | 558 (FIT) | 48.8 (FIT) |
+| Qwen2.5 1.5B | 128K | 1.83 | 242 (FIT) | 223 (FIT) | 340 (FIT) | 29.8 (FIT) |
+| Llama-3.2 3B | 4K | 1.97 | 227 (FIT) | 210 (FIT) | 319 (FIT) | 28.0 (FIT) |
+| Llama-3.2 3B | 32K | 2.80 | 159 (FIT) | 147 (FIT) | 224 (FIT) | 19.6 (FIT) |
+| Llama-3.2 3B | 128K | 5.61 | 78.5 (FIT) | 72.5 (FIT) | 110 (FIT) | 9.66 (FIT) |
+| Llama-3.1 8B | 4K | 4.72 | 93.9 (FIT) | 86.7 (FIT) | 132 (FIT) | 11.6 (FIT) |
+| Llama-3.1 8B | 32K | 5.66 | 78.1 (FIT) | 72.1 (FIT) | 110 (FIT) | 9.62 (FIT) |
+| Llama-3.1 8B | 128K | 8.88 | 49.6 (FIT) | 45.8 (FIT) | 69.7 (FIT) | 0.40 (FLASH) |
+| Gemma-4 26B-A4B | 4K | 14.28 | 199 (FIT) | 31.0 (RAM) | 279 (FIT) | 1.00 (FLASH) |
+| Gemma-4 26B-A4B | 32K | 14.36 | 192 (FIT) | 30.3 (RAM) | 270 (FIT) | 1.00 (FLASH) |
+| Gemma-4 26B-A4B | 128K | 14.61 | 173 (FIT) | 28.2 (RAM) | 243 (FIT) | 0.96 (FLASH) |
+| Qwen3 32B | 4K | 18.80 | 23.3 (FIT) | 2.23 (RAM) | 32.8 (FIT) | 0.10 (FLASH) |
+| Qwen3 32B | 32K | 20.68 | 21.2 (FIT) | 1.83 (RAM) | 29.8 (FIT) | 0.09 (FLASH) |
+| Qwen3 32B | 128K | 27.12 | 16.2 (FIT) | 1.13 (RAM) | 22.7 (FIT) | 0.06 (FLASH) |
+| Llama-3 70B | 4K | 40.18 | 10.9 (FIT) | 0.64 (RAM) | 15.3 (FIT) | 0.04 (FLASH) |
+| Llama-3 70B | 32K | 42.53 | 10.3 (FIT) | 0.59 (RAM) | 14.5 (FIT) | 0.04 (FLASH) |
+| Llama-3 70B | 128K | 50.58 | 8.66 (FIT) | 0.48 (RAM) | 3.35 (RAM) | 0.03 (FLASH) |
+| DeepSeek-V4.1-Flash 763B-A16B | 4K | 429.34 | 0.36 (FLASH) | 0.32 (NVMe) | 0.42 (NVMe) | 0.15 (FLASH) |
+| DeepSeek-V4.1-Flash 763B-A16B | 32K | 429.56 | 0.36 (FLASH) | 0.32 (NVMe) | 0.42 (NVMe) | 0.15 (FLASH) |
+| DeepSeek-V4.1-Flash 763B-A16B | 128K | 430.33 | 0.36 (FLASH) | 0.32 (NVMe) | 0.42 (NVMe) | 0.15 (FLASH) |
+
+## 4. Quantization Sweep at 32K Context (Analytical Decode `tok/s`)
+
+| Model | Quant | Weights (GB) | M4 Max 128GB | RTX 12GB+64GB | RTX A6000 48GB | Phone NPU 12GB |
+|---|---|---:|---:|---:|---:|---:|
+| Qwen2.5 1.5B | FP16/BF16 | 3.08 | 109 (FIT) | 100 (FIT) | 153 (FIT) | 13.4 (FIT) |
+| Qwen2.5 1.5B | Q8/FP8 | 1.64 | 207 (FIT) | 191 (FIT) | 292 (FIT) | 25.5 (FIT) |
+| Qwen2.5 1.5B | Q4/NVFP4 | 0.87 | 397 (FIT) | 366 (FIT) | 558 (FIT) | 48.8 (FIT) |
+| Qwen2.5 1.5B | Q3 | 0.67 | 481 (FIT) | 444 (FIT) | 676 (FIT) | 59.2 (FIT) |
+| Qwen2.5 1.5B | Q2 | 0.48 | 610 (FIT) | 563 (FIT) | 858 (FIT) | 75.1 (FIT) |
+| Llama-3.2 3B | FP16/BF16 | 6.42 | 42.9 (FIT) | 39.6 (FIT) | 60.4 (FIT) | 0.28 (FLASH) |
+| Llama-3.2 3B | Q8/FP8 | 3.41 | 82.6 (FIT) | 76.2 (FIT) | 116 (FIT) | 10.2 (FIT) |
+| Llama-3.2 3B | Q4/NVFP4 | 1.81 | 159 (FIT) | 147 (FIT) | 224 (FIT) | 19.6 (FIT) |
+| Llama-3.2 3B | Q3 | 1.40 | 186 (FIT) | 172 (FIT) | 262 (FIT) | 22.9 (FIT) |
+| Llama-3.2 3B | Q2 | 1.00 | 225 (FIT) | 208 (FIT) | 316 (FIT) | 27.7 (FIT) |
+| Llama-3.1 8B | FP16/BF16 | 16.06 | 21.5 (FIT) | 1.88 (RAM) | 30.2 (FIT) | 0.09 (FLASH) |
+| Llama-3.1 8B | Q8/FP8 | 8.53 | 40.9 (FIT) | 34.7 (RAM) | 57.5 (FIT) | 0.26 (FLASH) |
+| Llama-3.1 8B | Q4/NVFP4 | 4.52 | 78.1 (FIT) | 72.1 (FIT) | 110 (FIT) | 9.62 (FIT) |
+| Llama-3.1 8B | Q3 | 3.51 | 95.2 (FIT) | 87.9 (FIT) | 134 (FIT) | 11.7 (FIT) |
+| Llama-3.1 8B | Q2 | 2.51 | 122 (FIT) | 113 (FIT) | 171 (FIT) | 15.0 (FIT) |
+| Gemma-4 26B-A4B | FP16/BF16 | 50.40 | 53.6 (FIT) | 3.11 (RAM) | 20.4 (RAM) | 0.19 (FLASH) |
+| Gemma-4 26B-A4B | Q8/FP8 | 26.77 | 101 (FIT) | 7.50 (RAM) | 143 (FIT) | 0.41 (FLASH) |
+| Gemma-4 26B-A4B | Q4/NVFP4 | 14.17 | 192 (FIT) | 30.3 (RAM) | 270 (FIT) | 1.00 (FLASH) |
+| Gemma-4 26B-A4B | Q3 | 11.03 | 243 (FIT) | 121 (RAM) | 342 (FIT) | 1.55 (FLASH) |
+| Gemma-4 26B-A4B | Q2 | 7.88 | 330 (FIT) | 305 (FIT) | 464 (FIT) | 3.49 (FLASH) |
+| Qwen3 32B | FP16/BF16 | 65.60 | 5.89 (FIT) | 0.17 (NVMe) | 0.65 (RAM) | 0.02 (FLASH) |
+| Qwen3 32B | Q8/FP8 | 34.85 | 11.2 (FIT) | 0.66 (RAM) | 15.7 (FIT) | 0.04 (FLASH) |
+| Qwen3 32B | Q4/NVFP4 | 18.45 | 21.2 (FIT) | 1.83 (RAM) | 29.8 (FIT) | 0.09 (FLASH) |
+| Qwen3 32B | Q3 | 14.35 | 26.5 (FIT) | 3.01 (RAM) | 37.2 (FIT) | 0.12 (FLASH) |
+| Qwen3 32B | Q2 | 10.25 | 35.2 (FIT) | 8.39 (RAM) | 49.6 (FIT) | 0.19 (FLASH) |
+| Llama-3 70B | FP16/BF16 | 141.20 | 0.04 (FLASH) | 0.03 (NVMe) | 0.18 (RAM) | 0.01 (FLASH) |
+| Llama-3 70B | Q8/FP8 | 75.01 | 5.43 (FIT) | 0.12 (NVMe) | 0.54 (RAM) | 0.02 (FLASH) |
+| Llama-3 70B | Q4/NVFP4 | 39.71 | 10.3 (FIT) | 0.59 (RAM) | 14.5 (FIT) | 0.04 (FLASH) |
+| Llama-3 70B | Q3 | 30.89 | 13.0 (FIT) | 0.82 (RAM) | 18.3 (FIT) | 0.05 (FLASH) |
+| Llama-3 70B | Q2 | 22.06 | 17.7 (FIT) | 1.31 (RAM) | 24.8 (FIT) | 0.07 (FLASH) |
+| DeepSeek-V4.1-Flash 763B-A16B | FP16/BF16 | 1526.00 | 0.08 (FLASH) | 0.08 (NVMe) | 0.09 (NVMe) | 0.04 (FLASH) |
+| DeepSeek-V4.1-Flash 763B-A16B | Q8/FP8 | 810.69 | 0.17 (FLASH) | 0.16 (NVMe) | 0.18 (NVMe) | 0.08 (FLASH) |
+| DeepSeek-V4.1-Flash 763B-A16B | Q4/NVFP4 | 429.19 | 0.36 (FLASH) | 0.32 (NVMe) | 0.42 (NVMe) | 0.15 (FLASH) |
+| DeepSeek-V4.1-Flash 763B-A16B | Q3 | 333.81 | 0.50 (FLASH) | 0.44 (NVMe) | 0.63 (NVMe) | 0.19 (FLASH) |
+| DeepSeek-V4.1-Flash 763B-A16B | Q2 | 238.44 | 0.83 (FLASH) | 0.67 (NVMe) | 1.26 (NVMe) | 0.27 (FLASH) |
+
+## 5. Recommended Configs (`min_tok_s=10.0`, `context_len=8192`, fast-memory fit)
+
+| Device | Model | Quant | Quality Tier | Req (GB) | Headroom (GB) | Decode tok/s | TTFT (ms) |
+|---|---|---|---|---:|---:|---:|---:|
+| M4 Max 128GB | Llama-3 70B | Q4/NVFP4 | sweet-spot | 42.02 | 53.98 | 10.8 | 38416 |
+| M4 Max 128GB | Qwen3 32B | Q8/FP8 | near-lossless | 37.51 | 58.49 | 12.2 | 17944 |
+| M4 Max 128GB | Gemma-4 26B-A4B | FP16/BF16 | reference | 52.24 | 43.76 | 55.3 | 2272 |
+| M4 Max 128GB | Llama-3.1 8B | FP16/BF16 | reference | 18.70 | 77.30 | 25.5 | 4604 |
+| M4 Max 128GB | Llama-3.2 3B | FP16/BF16 | reference | 8.91 | 87.09 | 59.4 | 1980 |
+| M4 Max 128GB | Qwen2.5 1.5B | FP16/BF16 | reference | 4.84 | 91.16 | 131.8 | 957 |
+| RTX 12GB+64GB | Gemma-4 26B-A4B | Q2 | heavy-loss | 8.80 | 2.70 | 319.8 | 1057 |
+| RTX 12GB+64GB | Llama-3.1 8B | Q8/FP8 | near-lossless | 9.94 | 1.56 | 44.5 | 2143 |
+| RTX 12GB+64GB | Llama-3.2 3B | FP16/BF16 | reference | 8.21 | 3.29 | 54.8 | 1843 |
+| RTX 12GB+64GB | Qwen2.5 1.5B | FP16/BF16 | reference | 4.14 | 7.36 | 121.6 | 891 |
+| RTX A6000 48GB | Llama-3 70B | Q4/NVFP4 | sweet-spot | 41.72 | 5.78 | 15.2 | 13401 |
+| RTX A6000 48GB | Qwen3 32B | Q8/FP8 | near-lossless | 37.21 | 10.29 | 17.1 | 6259 |
+| RTX A6000 48GB | Gemma-4 26B-A4B | Q8/FP8 | near-lossless | 28.17 | 19.33 | 146.8 | 792 |
+| RTX A6000 48GB | Llama-3.1 8B | FP16/BF16 | reference | 18.40 | 29.10 | 35.9 | 1606 |
+| RTX A6000 48GB | Llama-3.2 3B | FP16/BF16 | reference | 8.61 | 38.89 | 83.5 | 691 |
+| RTX A6000 48GB | Qwen2.5 1.5B | FP16/BF16 | reference | 4.54 | 42.96 | 185.3 | 334 |
+| Phone NPU 12GB | Llama-3.1 8B | Q4/NVFP4 | sweet-spot | 5.65 | 0.85 | 11.2 | 5524 |
+| Phone NPU 12GB | Llama-3.2 3B | Q8/FP8 | near-lossless | 4.73 | 1.77 | 13.9 | 2375 |
+| Phone NPU 12GB | Qwen2.5 1.5B | FP16/BF16 | reference | 4.14 | 2.36 | 16.2 | 8471 |
+
+---
+
+## 18. Hybrid Linear-Attention / SSM (`hybrid_attn.py`)
+
+# Hybrid Linear-Attention / SSM Benchmark & Analytical Scaling Report
+
+## 1. Executable CPU PyTorch Parity Check: Gated DeltaNet (`arXiv:2412.06464`)
+
+Measured on CPU (`torch.set_num_threads(1)`, `B=2`, `H=4`, `d_k=d_v=64`, L2-normalized `q`/`k`, negative log-decay `g` in `[log(0.85), log(0.995)]`, `beta` in `[0.05, 0.95]`, non-zero initial state):
+
+| Case | Dtype | Max |Δout| | Max |Δstate| | Rel L2 | Cosine Sim | Ref (ms) | Chunk/Handoff (ms) |
+|---|---|---:|---:|---:|---:|---:|---:|
+| fp32 multi-chunk (T=128, C=32) | `float32` | `5.96e-08` | `3.28e-07` | `2.41e-07` | `1.00000012` | 26.36 | 4.27 |
+| fp32 single-chunk parallel (T=64, C=64) | `float32` | `6.71e-08` | `4.77e-07` | `2.76e-07` | `0.99999994` | 13.50 | 2.59 |
+| fp32 unaligned tail (T=113, C=32) | `float32` | `4.47e-08` | `2.38e-07` | `2.38e-07` | `1.00000000` | 23.22 | 4.31 |
+| fp64 multi-chunk (T=128, C=32) | `float64` | `8.33e-17` | `6.66e-16` | `4.63e-16` | `1.00000000` | 34.92 | 6.40 |
+| prefill(99)+decode(29) | `float32` | `4.47e-08` | `1.19e-07` | `2.23e-07` | `1.00000000` | 25.29 | 10.00 |
+
+## 2. Per-Sequence State + KV Cache Memory (analytical simulation, not hardware measurement)
+
+> **Note:** Sections 2--5 are **analytical simulation, not hardware measurement** for an iso-depth 64-layer model (`d_model=5120`, `n_q=40`, `n_kv=8`, `head_dim=128`, BF16 KV cache = 2 B/elem, FP32 recurrent state = 4 B/elem, `MLA r=512 + d_r=64`). Decimal units (`1 MB = 1e6 B`, `1 GB = 1e9 B`).
+
+| Architecture | Fixed State | KV Slope (B/tok) | 4K | 16K | 64K | 128K | 512K | 1M |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Full GQA-8 (baseline) | 0.0 KB | 262,144 | 1.07 GB | 4.29 GB | 17.18 GB | 34.36 GB | 137.44 GB | 274.88 GB |
+| Full MLA (r=512, d_r=64) | 0.0 KB | 73,728 | 302.0 MB | 1.21 GB | 4.83 GB | 9.66 GB | 38.65 GB | 77.31 GB |
+| Pure Gated DeltaNet | 138.9 MB | 0 | 138.9 MB | 138.9 MB | 138.9 MB | 138.9 MB | 138.9 MB | 138.9 MB |
+| Pure Mamba-2 SSD | 339.6 MB | 0 | 339.6 MB | 339.6 MB | 339.6 MB | 339.6 MB | 339.6 MB | 339.6 MB |
+| Titans-style Mem+SWA-4K | 134.2 MB | 262,144 (cap 4K) | 1.21 GB | 1.21 GB | 1.21 GB | 1.21 GB | 1.21 GB | 1.21 GB |
+| Hybrid 3:1 GDN:GQA-8 | 104.2 MB | 65,536 | 372.6 MB | 1.18 GB | 4.40 GB | 8.69 GB | 34.46 GB | 68.82 GB |
+| Hybrid 7:1 GDN:GQA-8 | 121.6 MB | 32,768 | 255.8 MB | 658.4 MB | 2.27 GB | 4.42 GB | 17.30 GB | 34.48 GB |
+| Hybrid 7:1 Mamba2:GQA-8 | 297.1 MB | 32,768 | 431.3 MB | 834.0 MB | 2.44 GB | 4.59 GB | 17.48 GB | 34.66 GB |
+| Hybrid 3:1 GDN:MLA | 104.2 MB | 18,432 | 179.7 MB | 406.2 MB | 1.31 GB | 2.52 GB | 9.77 GB | 19.43 GB |
+| Hybrid 7:1 GDN:MLA | 121.6 MB | 9,216 | 159.3 MB | 272.6 MB | 725.5 MB | 1.33 GB | 4.95 GB | 9.79 GB |
+
+## 3. Exact Crossover Context Lengths (analytical simulation, not hardware measurement)
+
+| Comparison (lower-slope vs. baseline) | Memory Crossover (tok) | Decode HBM-Traffic Crossover (tok) | Mixer-FLOPs Crossover (tok) |
+|---|---:|---:|---:|
+| Pure Gated DeltaNet vs. Full GQA-8 (baseline) | 530 | 1,059 | 180 |
+| Pure Gated DeltaNet vs. Full MLA (r=512, d_r=64) | 1,885 | 3,768 | 43 |
+| Pure Mamba-2 SSD vs. Full GQA-8 (baseline) | 1,296 | 2,590 | 320 |
+| Pure Mamba-2 SSD vs. Full MLA (r=512, d_r=64) | 4,606 | 9,211 | 76 |
+| Hybrid 3:1 GDN:GQA-8 vs. Full GQA-8 (baseline) | 530 | 1,059 | 180 |
+| Hybrid 7:1 GDN:GQA-8 vs. Full GQA-8 (baseline) | 530 | 1,059 | 180 |
+| Hybrid 7:1 Mamba2:GQA-8 vs. Full GQA-8 (baseline) | 1,296 | 2,590 | 320 |
+| Hybrid 3:1 GDN:GQA-8 vs. Full MLA (r=512, d_r=64) | 12,720 | 25,439 | 34 |
+| Hybrid 7:1 GDN:GQA-8 vs. Full MLA (r=512, d_r=64) | 2,968 | 5,935 | 39 |
+| Hybrid 3:1 GDN:MLA vs. Full MLA (r=512, d_r=64) | 1,885 | 3,768 | 43 |
+| Hybrid 7:1 GDN:MLA vs. Full MLA (r=512, d_r=64) | 1,885 | 3,768 | 43 |
+
+## 4. Decode Sequence-Mixer & Total FLOPs / Token (analytical simulation, not hardware measurement)
+
+Total FLOPs/tok adds dense projection + FFN baseline `2 * 32.8B = 65.6 GFLOPs/tok` to sequence-mixer FLOPs (1 MAC = 2 FLOPs; excludes O(1) MLA weight-absorption GEMMs):
+
+| Architecture | 4K Mixer (GF) | 128K Mixer (GF) | 1M Mixer (GF) | 128K Total (GF) | 1M Total (GF) | 1M Mix/Total |
+|---|---:|---:|---:|---:|---:|---:|
+| Full GQA-8 (baseline) | 5.37 | 171.80 | 1374.39 | 237.40 | 1439.99 | 95.4% |
+| Full MLA (r=512, d_r=64) | 22.82 | 730.14 | 5841.16 | 795.74 | 5906.76 | 98.9% |
+| Pure Gated DeltaNet | 0.23 | 0.23 | 0.23 | 65.83 | 65.83 | 0.4% |
+| Pure Mamba-2 SSD | 0.42 | 0.42 | 0.42 | 66.02 | 66.02 | 0.6% |
+| Titans-style Mem+SWA-4K | 5.52 | 5.52 | 5.52 | 71.12 | 71.12 | 7.8% |
+| Hybrid 3:1 GDN:GQA-8 | 1.52 | 43.13 | 343.77 | 108.73 | 409.37 | 84.0% |
+| Hybrid 7:1 GDN:GQA-8 | 0.88 | 21.68 | 172.00 | 87.28 | 237.60 | 72.4% |
+| Hybrid 7:1 Mamba2:GQA-8 | 1.04 | 21.84 | 172.17 | 87.44 | 237.77 | 72.4% |
+| Hybrid 3:1 GDN:MLA | 5.88 | 182.71 | 1460.47 | 248.31 | 1526.07 | 95.7% |
+| Hybrid 7:1 GDN:MLA | 3.06 | 91.47 | 730.35 | 157.07 | 795.95 | 91.8% |
+
+## 5. Max Concurrent Batch Size on 80 GB & 141 GB GPUs (analytical simulation, not hardware measurement)
+
+Budget assumes `32.8 GB` FP8 weights + `4.0 GB` activation/CUDA overhead -> `43.2 GB` cache budget on 80 GB (H100-class) and `104.2 GB` on 141 GB (H200-class).
+
+| Architecture | 80GB: 4K | 16K | 64K | 128K | 512K | 1M | 141GB: 4K | 16K | 64K | 128K | 512K | 1M |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Full GQA-8 (baseline) | 40 | 10 | 2 | 1 | 0 | 0 | 97 | 24 | 6 | 3 | 0 | 0 |
+| Full MLA (r=512, d_r=64) | 143 | 35 | 8 | 4 | 1 | 0 | 345 | 86 | 21 | 10 | 2 | 1 |
+| Pure Gated DeltaNet | 310 | 310 | 310 | 310 | 310 | 310 | 749 | 749 | 749 | 749 | 749 | 749 |
+| Pure Mamba-2 SSD | 127 | 127 | 127 | 127 | 127 | 127 | 306 | 306 | 306 | 306 | 306 | 306 |
+| Titans-style Mem+SWA-4K | 35 | 35 | 35 | 35 | 35 | 35 | 86 | 86 | 86 | 86 | 86 | 86 |
+| Hybrid 3:1 GDN:GQA-8 | 115 | 36 | 9 | 4 | 1 | 0 | 279 | 88 | 23 | 11 | 3 | 1 |
+| Hybrid 7:1 GDN:GQA-8 | 168 | 65 | 19 | 9 | 2 | 1 | 407 | 158 | 45 | 23 | 6 | 3 |
+| Hybrid 7:1 Mamba2:GQA-8 | 100 | 51 | 17 | 9 | 2 | 1 | 241 | 124 | 42 | 22 | 5 | 3 |
+| Hybrid 3:1 GDN:MLA | 240 | 106 | 32 | 17 | 4 | 2 | 579 | 256 | 79 | 41 | 10 | 5 |
+| Hybrid 7:1 GDN:MLA | 271 | 158 | 59 | 32 | 8 | 4 | 654 | 382 | 143 | 78 | 21 | 10 |
+
+---
+
+## 19. Sparse Attention NSA / DSA (`sparse_attn.py`)
+
+### 1. Real CPU PyTorch Sparse Attention Recall vs. Dense Causal Softmax
+
+Config: `H_q=4`, `H_kv=1` (MQA), `d_head=64`, `d_index=32` (JL proxy), `nsa_block=16`, `num_sinks=4`, 5 seeds/cell (CPU, 1 thread).
+Notes: NSA uses untrained mean-pooled compression + LSE-gated 3 branches (`window=16`, raw KV budget = `window + n_sel*16`; `Cmp` column shows extra compressed blocks read). DSA uses a low-dim JL projection proxy for a KL-warmed-up lightning indexer (`Idx` column shows tokens scanned).
+
+| Task | L | Budget | Method | Raw KV | Cmp | Idx | Cos Sim | Mass Recall | Max Abs Err | Needle Hit |
+|---|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|
+| single_needle | 512 | 32 | Sliding+Sink | 32 | 0 | 0 | 0.1424 | 0.1612 | 0.3114 | 0.00 |
+| single_needle | 512 | 32 | NSA-style | 32 | 31 | 0 | 0.1431 | 0.1613 | 0.3108 | 0.00 |
+| single_needle | 512 | 32 | DSA-indexer | 32 | 0 | 512 | 0.9988 | 0.9316 | 0.0242 | 1.00 |
+| single_needle | 512 | 64 | Sliding+Sink | 64 | 0 | 0 | 0.1425 | 0.1642 | 0.3094 | 0.00 |
+| single_needle | 512 | 64 | NSA-style | 64 | 31 | 0 | 0.6418 | 0.6465 | 0.1239 | 0.60 |
+| single_needle | 512 | 64 | DSA-indexer | 64 | 0 | 512 | 0.9995 | 0.9548 | 0.0140 | 1.00 |
+| single_needle | 512 | 128 | Sliding+Sink | 128 | 0 | 0 | 0.1425 | 0.1691 | 0.3065 | 0.00 |
+| single_needle | 512 | 128 | NSA-style | 128 | 31 | 0 | 1.0000 | 0.9713 | 0.0073 | 1.00 |
+| single_needle | 512 | 128 | DSA-indexer | 128 | 0 | 512 | 1.0000 | 0.9773 | 0.0061 | 1.00 |
+| single_needle | 512 | 256 | Sliding+Sink | 256 | 0 | 0 | 0.1429 | 0.1799 | 0.3013 | 0.00 |
+| single_needle | 512 | 256 | NSA-style | 256 | 31 | 0 | 1.0000 | 0.9841 | 0.0042 | 1.00 |
+| single_needle | 512 | 256 | DSA-indexer | 256 | 0 | 512 | 1.0000 | 0.9884 | 0.0029 | 1.00 |
+| single_needle | 1024 | 32 | Sliding+Sink | 32 | 0 | 0 | 0.1594 | 0.1567 | 0.2816 | 0.00 |
+| single_needle | 1024 | 32 | NSA-style | 32 | 63 | 0 | 0.1588 | 0.1564 | 0.2810 | 0.00 |
+| single_needle | 1024 | 32 | DSA-indexer | 32 | 0 | 1024 | 0.9999 | 0.9228 | 0.0207 | 1.00 |
+| single_needle | 1024 | 64 | Sliding+Sink | 64 | 0 | 0 | 0.1585 | 0.1591 | 0.2809 | 0.00 |
+| single_needle | 1024 | 64 | NSA-style | 64 | 63 | 0 | 0.5082 | 0.4659 | 0.1781 | 0.40 |
+| single_needle | 1024 | 64 | DSA-indexer | 64 | 0 | 1024 | 1.0000 | 0.9347 | 0.0174 | 1.00 |
+| single_needle | 1024 | 128 | Sliding+Sink | 128 | 0 | 0 | 0.1608 | 0.1641 | 0.2782 | 0.00 |
+| single_needle | 1024 | 128 | NSA-style | 128 | 63 | 0 | 0.5084 | 0.4767 | 0.1726 | 0.40 |
+| single_needle | 1024 | 128 | DSA-indexer | 128 | 0 | 1024 | 1.0000 | 0.9494 | 0.0135 | 1.00 |
+| single_needle | 1024 | 256 | Sliding+Sink | 256 | 0 | 0 | 0.1585 | 0.1770 | 0.2756 | 0.00 |
+| single_needle | 1024 | 256 | NSA-style | 256 | 63 | 0 | 0.6737 | 0.6427 | 0.1128 | 0.60 |
+| single_needle | 1024 | 256 | DSA-indexer | 256 | 0 | 1024 | 1.0000 | 0.9671 | 0.0084 | 1.00 |
+| single_needle | 2048 | 32 | Sliding+Sink | 32 | 0 | 0 | 0.1314 | 0.1421 | 0.3008 | 0.00 |
+| single_needle | 2048 | 32 | NSA-style | 32 | 127 | 0 | 0.1309 | 0.1423 | 0.2994 | 0.00 |
+| single_needle | 2048 | 32 | DSA-indexer | 32 | 0 | 2048 | 0.9990 | 0.8342 | 0.0494 | 1.00 |
+| single_needle | 2048 | 64 | Sliding+Sink | 64 | 0 | 0 | 0.1318 | 0.1443 | 0.3002 | 0.00 |
+| single_needle | 2048 | 64 | NSA-style | 64 | 127 | 0 | 0.3085 | 0.2878 | 0.2581 | 0.20 |
+| single_needle | 2048 | 64 | DSA-indexer | 64 | 0 | 2048 | 0.9999 | 0.8663 | 0.0361 | 1.00 |
+| single_needle | 2048 | 128 | Sliding+Sink | 128 | 0 | 0 | 0.1294 | 0.1494 | 0.2976 | 0.00 |
+| single_needle | 2048 | 128 | NSA-style | 128 | 127 | 0 | 0.4900 | 0.4413 | 0.1920 | 0.40 |
+| single_needle | 2048 | 128 | DSA-indexer | 128 | 0 | 2048 | 0.9999 | 0.8806 | 0.0315 | 1.00 |
+| single_needle | 2048 | 256 | Sliding+Sink | 256 | 0 | 0 | 0.1297 | 0.1590 | 0.2940 | 0.00 |
+| single_needle | 2048 | 256 | NSA-style | 256 | 127 | 0 | 0.6508 | 0.5965 | 0.1432 | 0.60 |
+| single_needle | 2048 | 256 | DSA-indexer | 256 | 0 | 2048 | 1.0000 | 0.9026 | 0.0254 | 1.00 |
+| multi_needle | 512 | 32 | Sliding+Sink | 32 | 0 | 0 | 0.1057 | 0.1596 | 0.3503 | 0.00 |
+| multi_needle | 512 | 32 | NSA-style | 32 | 31 | 0 | 0.1058 | 0.1596 | 0.3496 | 0.00 |
+| multi_needle | 512 | 32 | DSA-indexer | 32 | 0 | 512 | 0.3851 | 0.4034 | 0.3457 | 0.30 |
+| multi_needle | 512 | 64 | Sliding+Sink | 64 | 0 | 0 | 0.1061 | 0.1620 | 0.3479 | 0.00 |
+| multi_needle | 512 | 64 | NSA-style | 64 | 31 | 0 | 0.2846 | 0.3235 | 0.3398 | 0.20 |
+| multi_needle | 512 | 64 | DSA-indexer | 64 | 0 | 512 | 0.7047 | 0.6878 | 0.3077 | 0.65 |
+| multi_needle | 512 | 128 | Sliding+Sink | 128 | 0 | 0 | 0.1059 | 0.1681 | 0.3441 | 0.00 |
+| multi_needle | 512 | 128 | NSA-style | 128 | 31 | 0 | 0.4512 | 0.4909 | 0.3308 | 0.40 |
+| multi_needle | 512 | 128 | DSA-indexer | 128 | 0 | 512 | 0.9284 | 0.8948 | 0.1298 | 0.90 |
+| multi_needle | 512 | 256 | Sliding+Sink | 256 | 0 | 0 | 0.5846 | 0.5776 | 0.3085 | 0.50 |
+| multi_needle | 512 | 256 | NSA-style | 256 | 31 | 0 | 0.6240 | 0.6628 | 0.3125 | 0.60 |
+| multi_needle | 512 | 256 | DSA-indexer | 256 | 0 | 512 | 1.0000 | 0.9872 | 0.0046 | 1.00 |
+| multi_needle | 1024 | 32 | Sliding+Sink | 32 | 0 | 0 | 0.1190 | 0.1556 | 0.3261 | 0.00 |
+| multi_needle | 1024 | 32 | NSA-style | 32 | 63 | 0 | 0.1190 | 0.1552 | 0.3247 | 0.00 |
+| multi_needle | 1024 | 32 | DSA-indexer | 32 | 0 | 1024 | 0.3695 | 0.3879 | 0.3125 | 0.30 |
+| multi_needle | 1024 | 64 | Sliding+Sink | 64 | 0 | 0 | 0.1188 | 0.1580 | 0.3255 | 0.00 |
+| multi_needle | 1024 | 64 | NSA-style | 64 | 63 | 0 | 0.1648 | 0.1982 | 0.3212 | 0.05 |
+| multi_needle | 1024 | 64 | DSA-indexer | 64 | 0 | 1024 | 0.5492 | 0.5467 | 0.3015 | 0.50 |
+| multi_needle | 1024 | 128 | Sliding+Sink | 128 | 0 | 0 | 0.1187 | 0.1628 | 0.3236 | 0.00 |
+| multi_needle | 1024 | 128 | NSA-style | 128 | 63 | 0 | 0.3298 | 0.3589 | 0.3158 | 0.25 |
+| multi_needle | 1024 | 128 | DSA-indexer | 128 | 0 | 1024 | 0.7373 | 0.7120 | 0.2383 | 0.70 |
+| multi_needle | 1024 | 256 | Sliding+Sink | 256 | 0 | 0 | 0.1184 | 0.1753 | 0.3160 | 0.00 |
+| multi_needle | 1024 | 256 | NSA-style | 256 | 63 | 0 | 0.3849 | 0.4111 | 0.3092 | 0.30 |
+| multi_needle | 1024 | 256 | DSA-indexer | 256 | 0 | 1024 | 1.0000 | 0.9578 | 0.0141 | 1.00 |
+| multi_needle | 2048 | 32 | Sliding+Sink | 32 | 0 | 0 | 0.0967 | 0.1419 | 0.3324 | 0.00 |
+| multi_needle | 2048 | 32 | NSA-style | 32 | 127 | 0 | 0.0958 | 0.1419 | 0.3317 | 0.00 |
+| multi_needle | 2048 | 32 | DSA-indexer | 32 | 0 | 2048 | 0.1513 | 0.1833 | 0.3290 | 0.05 |
+| multi_needle | 2048 | 64 | Sliding+Sink | 64 | 0 | 0 | 0.0966 | 0.1441 | 0.3304 | 0.00 |
+| multi_needle | 2048 | 64 | NSA-style | 64 | 127 | 0 | 0.1491 | 0.1830 | 0.3275 | 0.05 |
+| multi_needle | 2048 | 64 | DSA-indexer | 64 | 0 | 2048 | 0.1516 | 0.1915 | 0.3225 | 0.05 |
+| multi_needle | 2048 | 128 | Sliding+Sink | 128 | 0 | 0 | 0.0968 | 0.1493 | 0.3264 | 0.00 |
+| multi_needle | 2048 | 128 | NSA-style | 128 | 127 | 0 | 0.2959 | 0.2956 | 0.2971 | 0.20 |
+| multi_needle | 2048 | 128 | DSA-indexer | 128 | 0 | 2048 | 0.3759 | 0.3802 | 0.2957 | 0.30 |
+| multi_needle | 2048 | 256 | Sliding+Sink | 256 | 0 | 0 | 0.0973 | 0.1595 | 0.3196 | 0.00 |
+| multi_needle | 2048 | 256 | NSA-style | 256 | 127 | 0 | 0.4241 | 0.4134 | 0.2848 | 0.35 |
+| multi_needle | 2048 | 256 | DSA-indexer | 256 | 0 | 2048 | 0.6086 | 0.5728 | 0.2703 | 0.55 |
+
+### 2. Analytical Decode KV-Bytes-Read & HBM-Bandwidth Time (GB200 vs. H200)
+
+> **Disclaimer:** Analytical simulation, not hardware measurement. Uses approximate published specs from `hw_sim.HARDWARE_PRESETS` (`GB200`: 8000 GB/s peak, 6400 GB/s eff.; `H200`: 4800 GB/s peak, 3840 GB/s eff. at `MEMORY_EFFICIENCY=0.80`). Models `B=1` KV-read-only lower bound (excludes weights, compute, launch overhead, and gather coalescing penalties). `*` = resident KV cache exceeds single-GPU HBM capacity.
+
+#### DeepSeek-V3.2-class MLA FP8 (61L, 656B KV + 132B idx)
+
+| Context | Method | Cache (GB) | Read/Step (GB) | % of Dense | Reduction | GB200 HBM (ms) | H200 HBM (ms) |
+|---:|---|---:|---:|---:|---:|---:|---:|
+| 8K | Dense (full) | 0.328 | 0.328 | 100.00% | 1.00x | 0.051 | 0.085 |
+| 8K | Sliding+Sink (512+4) | 0.021 | 0.021 | 6.30% | 15.88x | 0.003 | 0.005 |
+| 8K | NSA (d=16, l'=64, n=16, w=512) | 0.348 | 0.082 | 25.00% | 4.00x | 0.013 | 0.021 |
+| 8K | DSA (top-2048 + 132B idx) | 0.394 | 0.148 | 45.12% | 2.22x | 0.023 | 0.039 |
+| 32K | Dense (full) | 1.311 | 1.311 | 100.00% | 1.00x | 0.205 | 0.341 |
+| 32K | Sliding+Sink (512+4) | 0.021 | 0.021 | 1.57% | 63.50x | 0.003 | 0.005 |
+| 32K | NSA (d=16, l'=64, n=16, w=512) | 1.393 | 0.143 | 10.94% | 9.14x | 0.022 | 0.037 |
+| 32K | DSA (top-2048 + 132B idx) | 1.575 | 0.346 | 26.37% | 3.79x | 0.054 | 0.090 |
+| 128K | Dense (full) | 5.245 | 5.245 | 100.00% | 1.00x | 0.820 | 1.366 |
+| 128K | Sliding+Sink (512+4) | 0.021 | 0.021 | 0.39% | 254.02x | 0.003 | 0.005 |
+| 128K | NSA (d=16, l'=64, n=16, w=512) | 5.573 | 0.389 | 7.42% | 13.47x | 0.061 | 0.101 |
+| 128K | DSA (top-2048 + 132B idx) | 6.300 | 1.137 | 21.68% | 4.61x | 0.178 | 0.296 |
+| 1M | Dense (full) | 41.960 | 41.960 | 100.00% | 1.00x | 6.556 | 10.927 |
+| 1M | Sliding+Sink (512+4) | 0.021 | 0.021 | 0.05% | 2032.12x | 0.003 | 0.005 |
+| 1M | NSA (d=16, l'=64, n=16, w=512) | 44.582 | 2.684 | 6.40% | 15.63x | 0.419 | 0.699 |
+| 1M | DSA (top-2048 + 132B idx) | 50.403 | 8.525 | 20.32% | 4.92x | 1.332 | 2.220 |
+
+#### Llama-3 70B GQA-8 FP8 (80L, 2048B KV + 132B idx proxy)
+
+| Context | Method | Cache (GB) | Read/Step (GB) | % of Dense | Reduction | GB200 HBM (ms) | H200 HBM (ms) |
+|---:|---|---:|---:|---:|---:|---:|---:|
+| 8K | Dense (full) | 1.342 | 1.342 | 100.00% | 1.00x | 0.210 | 0.350 |
+| 8K | Sliding+Sink (512+4) | 0.085 | 0.085 | 6.30% | 15.88x | 0.013 | 0.022 |
+| 8K | NSA (d=16, l'=64, n=16, w=512) | 1.426 | 0.336 | 25.00% | 4.00x | 0.052 | 0.087 |
+| 8K | DSA (top-2048 + 132B idx) | 1.429 | 0.422 | 31.45% | 3.18x | 0.066 | 0.110 |
+| 32K | Dense (full) | 5.369 | 5.369 | 100.00% | 1.00x | 0.839 | 1.398 |
+| 32K | Sliding+Sink (512+4) | 0.085 | 0.085 | 1.57% | 63.50x | 0.013 | 0.022 |
+| 32K | NSA (d=16, l'=64, n=16, w=512) | 5.704 | 0.587 | 10.94% | 9.14x | 0.092 | 0.153 |
+| 32K | DSA (top-2048 + 132B idx) | 5.715 | 0.682 | 12.70% | 7.88x | 0.106 | 0.177 |
+| 128K | Dense (full) | 21.475 | 21.475 | 100.00% | 1.00x | 3.355 | 5.592 |
+| 128K | Sliding+Sink (512+4) | 0.085 | 0.085 | 0.39% | 254.02x | 0.013 | 0.022 |
+| 128K | NSA (d=16, l'=64, n=16, w=512) | 22.817 | 1.594 | 7.42% | 13.47x | 0.249 | 0.415 |
+| 128K | DSA (top-2048 + 132B idx) | 22.859 | 1.720 | 8.01% | 12.49x | 0.269 | 0.448 |
+| 1M | Dense (full) | 171.799* (OOM H200) | 171.799 | 100.00% | 1.00x | 26.844 | 44.739 |
+| 1M | Sliding+Sink (512+4) | 0.085 | 0.085 | 0.05% | 2032.12x | 0.013 | 0.022 |
+| 1M | NSA (d=16, l'=64, n=16, w=512) | 182.536* (OOM H200) | 10.989 | 6.40% | 15.63x | 1.717 | 2.862 |
+| 1M | DSA (top-2048 + 132B idx) | 182.872* (OOM H200) | 11.409 | 6.64% | 15.06x | 1.783 | 2.971 |
+
+---
+
+## 20. Chunked Prefill & SLO Admission (`slo_scheduler.py`)
+
+# Chunked Prefill & SLO-Aware Admission Control Benchmark
+
+> **Disclaimer:** Analytical discrete-event simulation, not hardware measurement. Profiled analytically from `hw_sim` specs for `Qwen3 32B` (`fp8`) on 1x `NVIDIA H200 SXM` (weights `32.8 GB`, KV capacity `825,500` tokens, eff `1187.4 TFLOPS` / `3840.0 GB/s`, kernel overhead `0.5 ms`/iter).
+
+Goodput definition: completed request meeting both `TTFT <= req.slo_ttft_ms` (short/hi-prio `600 ms`, long/lo-prio `1500 ms`) and per-request `p95` TBT `<= 45 ms`. Table `TPOT p50/p99` reports per-token decode inter-token latency (TBT).
+
+## Load: `low` (25 requests over 15s, ~1.67 req/s offered, avg prompt 1516 tok, ~2,527 prefill tok/s)
+
+| Policy | Total req/s | Goodput req/s | Goodput % | TTFT p50 (ms) | TTFT p99 (ms) | TPOT p50 (ms) | TPOT p99 (ms) | Shed % | Hi-Prio Good % | Lo-Prio Good % |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| FCFS Unchunked | 1.60 | 1.60 | 100.0% | 35.1 | 365.4 | 9.2 | 24.8 | 0.0% | 100.0% | 100.0% |
+| Sarathi Chunked (B=256) | 1.60 | 1.60 | 100.0% | 53.7 | 387.2 | 9.2 | 15.3 | 0.0% | 100.0% | 100.0% |
+| Sarathi Chunked (B=512) | 1.60 | 1.60 | 100.0% | 36.2 | 379.4 | 9.2 | 30.4 | 0.0% | 100.0% | 100.0% |
+| Sarathi Chunked (B=1024) | 1.60 | 1.35 | 84.0% | 55.3 | 376.5 | 9.2 | 59.2 | 0.0% | 76.5% | 100.0% |
+| SLO Admit + Chunked (B=512) | 1.60 | 1.60 | 100.0% | 37.0 | 390.0 | 9.2 | 30.4 | 0.0% | 100.0% | 100.0% |
+
+## Load: `medium` (88 requests over 15s, ~5.87 req/s offered, avg prompt 1322 tok, ~7,758 prefill tok/s)
+
+| Policy | Total req/s | Goodput req/s | Goodput % | TTFT p50 (ms) | TTFT p99 (ms) | TPOT p50 (ms) | TPOT p99 (ms) | Shed % | Hi-Prio Good % | Lo-Prio Good % |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| FCFS Unchunked | 5.60 | 3.43 | 61.4% | 216.3 | 804.3 | 9.7 | 236.1 | 0.0% | 56.5% | 73.1% |
+| Sarathi Chunked (B=256) | 5.59 | 4.83 | 86.4% | 239.6 | 897.6 | 9.5 | 16.1 | 0.0% | 80.6% | 100.0% |
+| Sarathi Chunked (B=512) | 5.59 | 4.96 | 88.6% | 229.1 | 856.8 | 9.7 | 31.7 | 0.0% | 83.9% | 100.0% |
+| Sarathi Chunked (B=1024) | 5.59 | 2.48 | 44.3% | 241.9 | 846.7 | 9.7 | 61.9 | 0.0% | 45.2% | 42.3% |
+| SLO Admit + Chunked (B=512) | 5.59 | 5.59 | 100.0% | 47.4 | 953.1 | 9.7 | 31.8 | 0.0% | 100.0% | 100.0% |
+
+## Load: `overload` (239 requests over 15s, ~15.93 req/s offered, avg prompt 1216 tok, ~19,376 prefill tok/s)
+
+| Policy | Total req/s | Goodput req/s | Goodput % | TTFT p50 (ms) | TTFT p99 (ms) | TPOT p50 (ms) | TPOT p99 (ms) | Shed % | Hi-Prio Good % | Lo-Prio Good % |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| FCFS Unchunked | 12.66 | 0.11 | 0.8% | 2527.6 | 4655.4 | 21.9 | 363.9 | 0.0% | 1.1% | 0.0% |
+| Sarathi Chunked (B=256) | 12.51 | 1.52 | 12.1% | 2697.2 | 5006.9 | 15.0 | 16.2 | 0.0% | 8.0% | 23.1% |
+| Sarathi Chunked (B=512) | 12.62 | 1.53 | 12.1% | 2631.4 | 4811.7 | 29.4 | 31.8 | 0.0% | 8.0% | 23.1% |
+| Sarathi Chunked (B=1024) | 12.68 | 0.11 | 0.8% | 2564.5 | 4677.4 | 58.2 | 62.8 | 0.0% | 1.1% | 0.0% |
+| SLO Admit + Chunked (B=512) | 13.69 | 13.69 | 93.3% | 57.9 | 1426.5 | 29.2 | 31.7 | 6.7% | 100.0% | 75.4% |
+
+## Overload Goodput Efficiency (GPU-hours per 10,000 Goodput Requests)
+
+| Policy | Goodput req/s | GPU-hr / 10k good req | Relative GPUs Needed (vs. FCFS) |
+|---|---:|---:|---:|
+| FCFS Unchunked | 0.11 | 26.221 | 1.00x |
+| Sarathi Chunked (B=512) | 1.53 | 1.814 | 0.07x |
+| SLO Admit + Chunked (B=512) | 13.69 | 0.203 | 0.01x |
+
+---
+
+## 21. 4/3/2-Bit Weight Quantization (`weight_quant.py`)
+
+### Synthetic Weight-Only Quantization Benchmark (CPU, 1 Thread)
+
+> **Scope note:** Measured on a synthetic PyTorch CPU linear layer `Y = X @ W^T` with `W` shape `(512, 512)` (heavy-tailed Student-t `df=3.5`), `1024` calibration / `512` held-out evaluation tokens, correlated activations (rank `128` + noise `0.25`), and `8` salient activation channels (`1.56%`) at `10x-20x` variance. These are **not** full-LLM perplexity or GPU kernel latency measurements.
+> Effective bits/weight assume FP16 group scale + FP16 continuous zero-point (`+32 / group_size` bpw). AWQ per-channel scales are assumed fused into the preceding layer (`0` extra storage); GPTQ uses `act_order=True` (note: runtime kernels may incur a small `g_idx` index overhead if not permuted offline).
+
+| Method | Calib | Bits | Group | Eff. bpw | Weight SQNR (dB) | Output SQNR (dB) | Rel. L2 Out | Quant (ms) |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| `RTN` | No | 4 | 128 | 4.25 | 16.29 | 16.28 | 0.1535 | 2.0 |
+| `AWQ` | Yes | 4 | 128 | 4.25 | 16.21 | 16.73 | 0.1457 | 270.1 |
+| `GPTQ` | Yes | 4 | 128 | 4.25 | 13.10 | 22.66 | 0.0736 | 200.5 |
+| `HQQ` | No | 4 | 128 | 4.25 | 16.88 | 16.87 | 0.1433 | 392.6 |
+| `RTN` | No | 4 | 64 | 4.50 | 18.24 | 18.19 | 0.1232 | 2.1 |
+| `AWQ` | Yes | 4 | 64 | 4.50 | 18.12 | 18.67 | 0.1166 | 289.8 |
+| `GPTQ` | Yes | 4 | 64 | 4.50 | 14.97 | 24.61 | 0.0588 | 200.4 |
+| `HQQ` | No | 4 | 64 | 4.50 | 18.73 | 18.77 | 0.1152 | 393.0 |
+| `RTN` | No | 3 | 128 | 3.25 | 9.69 | 9.68 | 0.3282 | 1.9 |
+| `AWQ` | Yes | 3 | 128 | 3.25 | 9.47 | 10.10 | 0.3125 | 280.0 |
+| `GPTQ` | Yes | 3 | 128 | 3.25 | 6.43 | 15.93 | 0.1599 | 204.1 |
+| `HQQ` | No | 3 | 128 | 3.25 | 10.95 | 11.08 | 0.2793 | 393.8 |
+| `RTN` | No | 3 | 64 | 3.50 | 11.63 | 11.59 | 0.2632 | 2.1 |
+| `AWQ` | Yes | 3 | 64 | 3.50 | 11.43 | 12.02 | 0.2506 | 357.7 |
+| `GPTQ` | Yes | 3 | 64 | 3.50 | 8.29 | 17.89 | 0.1275 | 214.2 |
+| `HQQ` | No | 3 | 64 | 3.50 | 12.69 | 12.55 | 0.2357 | 396.2 |
+| `RTN` | No | 2 | 128 | 2.25 | 2.17 | 2.15 | 0.7804 | 2.0 |
+| `AWQ` | Yes | 2 | 128 | 2.25 | 2.02 | 2.68 | 0.7348 | 307.2 |
+| `GPTQ` | Yes | 2 | 128 | 2.25 | -1.40 | 7.89 | 0.4030 | 208.8 |
+| `HQQ` | No | 2 | 128 | 2.25 | 6.41 | 6.42 | 0.4777 | 402.4 |
+| `RTN` | No | 2 | 64 | 2.50 | 4.13 | 4.09 | 0.6246 | 1.9 |
+| `AWQ` | Yes | 2 | 64 | 2.50 | 3.97 | 4.59 | 0.5894 | 293.0 |
+| `GPTQ` | Yes | 2 | 64 | 2.50 | 0.34 | 9.67 | 0.3285 | 192.4 |
+| `HQQ` | No | 2 | 64 | 2.50 | 7.22 | 7.26 | 0.4333 | 405.2 |
+
+### Calibration Regime Diagnostic: Isotropic & Underdetermined (W4, g=128)
+
+> Same `W` shape `(512, 512)`, independent Gaussian channels with `10x-20x` outlier variance, and underdetermined calibration `n_cal=128 < in_features=512`. Empirical off-diagonal Hessian entries are sampling noise, causing GPTQ to overfit `X_cal` while calibration-free `HQQ` and low-DOF `AWQ` generalize.
+
+| Method | Weight SQNR (dB) | Calib Out SQNR (dB) | Eval Out SQNR (dB) | Eval Rel. L2 |
+|---|---:|---:|---:|---:|
+| `RTN` | 16.29 | 16.29 | 16.29 | 0.1532 |
+| `AWQ` | 16.17 | 16.75 | 16.76 | 0.1453 |
+| `GPTQ` | 12.77 | 26.96 | 13.25 | 0.2176 |
+| `HQQ` | 16.88 | 16.88 | 16.89 | 0.1430 |
+
+### Analytical Weight Footprint & Minimum Single-GPU Tier
+
+> **Analytical simulation, not hardware measurement.** Decimal GB = `params_B * effective_bpw / 8` (weights + FP16 scale/zero metadata only; excludes KV cache, activations, and runtime workspace). Tier selection reserves 20% VRAM headroom (80% weight budget).
+
+| Format | Eff. bpw | Ratio vs FP16 | 8B Weights (GB) | 32B Weights (GB) | 70B Weights (GB) | Min Tier (70B, 80% budget) |
+|---|---:|---:|---:|---:|---:|---|
+| FP16/BF16 | 16.00 | 1.00x | 16.0 | 64.0 | 140.0 | 192 GB (GB200/B200) |
+| W4 (g=128) | 4.25 | 3.76x | 4.25 | 17.00 | 37.19 | 48 GB (L40S/A6000-class) |
+| W4 (g=64) | 4.50 | 3.56x | 4.50 | 18.00 | 39.38 | 80 GB (A100/H100 80GB) |
+| W3 (g=128) | 3.25 | 4.92x | 3.25 | 13.00 | 28.44 | 48 GB (L40S/A6000-class) |
+| W3 (g=64) | 3.50 | 4.57x | 3.50 | 14.00 | 30.62 | 48 GB (L40S/A6000-class) |
+| W2 (g=128) | 2.25 | 7.11x | 2.25 | 9.00 | 19.69 | 48 GB (L40S/A6000-class) |
+| W2 (g=64) | 2.50 | 6.40x | 2.50 | 10.00 | 21.88 | 48 GB (L40S/A6000-class) |
