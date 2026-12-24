@@ -2,37 +2,63 @@
 
 Five concrete next steps for this repo. Each keeps the CPU-verifiable eager path as the numerical reference.
 
-## 1. Triton Kernel for Packed 4-bit E2M1 Dequant + GEMV
+## 1. Triton Kernel for Packed 4-bit E2M1 Dequant + GEMV *(pending GPU)*
 
 - **Where:** [`src/inference_frontier/nvfp4.py`](src/inference_frontier/nvfp4.py) (`NVFP4Tensor`, `dequantize_nvfp4`, `quantize_nvfp4`)
+- **Status:** Still requires NVIDIA GPU hardware to compile and benchmark the Triton kernel (current CI/devbox environment is CPU-only).
 - **Problem:** Current implementations validate codebook and scale math (`21.09 dB` NVFP4 vs. `15.70 dB` MXFP4 SQNR on heavy-tailed outliers), but store unpacked tensors and dequantize to FP32 before matmul. That does not test 2-element/byte nibble packing or memory-bandwidth behavior during decode.
 - **Change:** Add `uint8` nibble pack/unpack helpers for `E2M1` codes, plus a fused Triton dequant+GEMV kernel handling `block_size=16`, per-block `E4M3` scales, and the per-tensor FP32 scale. Keep the PyTorch path for CPU tests and parity checks.
 - **Done when:** Packed decode matches eager `dequantize_nvfp4` GEMV within `1e-2` relative L2, uses ~4.5 bits/element in device memory, and logs effective GB/s vs. FP16 on GPU.
 
-## 2. Paged Block-Table Integration (`pd_scheduler` ↔ `mla_kv` ↔ `kv_eviction`)
+## 2. Paged Block-Table Integration (`pd_scheduler` ↔ `mla_kv` ↔ `kv_eviction`) *(implemented)*
 
-- **Where:** [`src/inference_frontier/pd_scheduler.py`](src/inference_frontier/pd_scheduler.py) (`RadixPrefixCache`, `_simulate_disagg_kv_aware`), [`src/inference_frontier/mla_kv.py`](src/inference_frontier/mla_kv.py), [`src/inference_frontier/kv_eviction.py`](src/inference_frontier/kv_eviction.py)
-- **Problem:** `pd_scheduler.py` models prefix hits and KV transfer time (`4.14 ms` mean in `RESULTS.md`) without real physical block allocation, while `mla_kv.py` and `kv_eviction.py` operate independently. Internal fragmentation, eviction thrashing, and compressed latent transfer size never interact.
-- **Change:** Add a fixed-size paged block table (e.g., 16 or 64 tokens/page) shared by `RadixPrefixCache` and `mla_kv.py`, invoking `kv_eviction.py` on high-watermark pressure. Compute P/D transfer latency directly from the compressed latent bytes per allocated block.
-- **Done when:** The disaggregated simulation reports block utilization, eviction count, prefix hit rate, and KV transfer ms across standard GQA vs. MLA pages in a single run.
+- **Where:** [`src/inference_frontier/paged_kv.py`](src/inference_frontier/paged_kv.py), [`tests/test_paged_kv.py`](tests/test_paged_kv.py), [`docs/research/paged_kv.md`](docs/research/paged_kv.md) (`RESULTS.md` §8)
+- **Status:** Implemented. Integrates fixed-size paged block tables (16/64 tokens/page) with radix prefix sharing, high/low-watermark eviction (`lru`, `sink_recent`, `sink_h2o`), and MLA vs. GQA byte-accurate P/D transfer latency.
+- **Headline (`RESULTS.md` §8, analytical simulation):** At ~2 GB pool/prefill worker (`block=16`), GQA hits 3,439 evictions (`55.1%` hit, `40.42 ms` TTFT p50) vs. MLA with 0 evictions (`84.4%` hit, `5.89 ms` TTFT p50). Under high-watermark pressure, `sink_h2o` cuts evictions (`250` vs. `320` LRU) and lifts prefix hit rate (`32.5%` vs. `17.7%`).
 
-## 3. Real Prompt-Trace Replay Loader
+## 3. Real Prompt-Trace Replay Loader *(implemented)*
 
-- **Where:** [`src/inference_frontier/pd_scheduler.py`](src/inference_frontier/pd_scheduler.py) (`generate_agent_workload`), [`src/inference_frontier/moe_tiering.py`](src/inference_frontier/moe_tiering.py) (`generate_zipf_moe_trace`)
-- **Problem:** Synthetic workloads use uniform 8-session turn growth (`1536` base + `192`/turn, `64` output tokens) and i.i.d. Zipf(`α=1.25`) expert IDs. Real serving traces have bursty arrivals, skewed output lengths, cross-tenant shared system prompts, and temporal expert bursts.
-- **Change:** Add a JSONL/CSV trace loader accepting `(timestamp_ms, session_id, prefix_hash, prompt_tokens, output_tokens)` for P/D scheduling and optional `expert_ids` per token for MoE tiering. Keep synthetic generators as defaults for CI; expose `--trace` in [`benchmarks/run_all.py`](benchmarks/run_all.py).
-- **Done when:** Both simulators replay an external trace without modifying generator code and emit identical summary dataclasses (`ServingResult`, `TieringResult`).
+- **Where:** [`src/inference_frontier/traces.py`](src/inference_frontier/traces.py), [`tests/test_traces.py`](tests/test_traces.py), [`docs/research/traces.md`](docs/research/traces.md) (`RESULTS.md` §9)
+- **Status:** Implemented. Provides JSONL/CSV trace loaders, bursty MMBP/Markov generators, and direct replay adapters (`replay_pd_serving`, `replay_moe_tiering`). Mooncake/Azure format importers are queued for Wave 2 (`trace_importers.py`).
+- **Headline (`RESULTS.md` §9, analytical simulation):** On 16-tenant bursty MMBP arrivals (`IAT CV=1.49`), `disagg_kv_aware` cuts TTFT p50 `96.70 → 56.99 ms` and p99 `441.77 → 224.62 ms`; on bursty Markov MoE traces, `lfu` leads at `112.05 tok/s` vs. `103.26 tok/s` `lru`.
 
-## 4. DFlash2 Online Drafter Alignment Simulator
+## 4. DFlash2 Online Drafter Alignment Simulator *(implemented)*
 
-- **Where:** [`src/inference_frontier/dflash_spec.py`](src/inference_frontier/dflash_spec.py) (`simulate_dflash_vs_eagle`, `SpecVerifyResult`, `early_position_weights`)
-- **Problem:** `simulate_dflash_vs_eagle` assumes a fixed, position-invariant accept rate (`α=0.78` DFlash, `α=0.80` serial EAGLE) and constant `draft_cost=0.04`. Real draft acceptance decays down the block and drifts under domain shift, which changes optimal block size `B` and position decay `γ`.
-- **Change:** Accept a per-position acceptance vector `α[0..B-1]` plus an optional online alignment loop that reads `SpecVerifyResult` accept/reject stats to adapt `γ`, block size `B`, or simulated drafter refresh cost over a token stream.
-- **Done when:** The benchmark compares static (`3.90×` vs. AR) against drifting-domain workloads with and without online alignment, printing effective `τ` and amortized cycle cost.
+- **Where:** [`src/inference_frontier/dflash_online.py`](src/inference_frontier/dflash_online.py), [`tests/test_dflash_online.py`](tests/test_dflash_online.py), [`docs/research/dflash_online.md`](docs/research/dflash_online.md) (`RESULTS.md` §10)
+- **Status:** Implemented. Models per-position decaying acceptance vectors `α[0..B-1]`, domain drift across 5 regimes (`code → prose → json → math → noisy_chat`), adaptive block sizing `B`, and refresh-triggered online alignment.
+- **Headline (`RESULTS.md` §10, analytical simulation):** On the drifting stream (`B=1`, `refresh_cost=20` cycles), static `B=8` drops to `1.99×` vs. AR; adaptive `B` + refresh recovers **`2.94×`** (`τ=3.18`, `4.10%` refresh overhead).
 
-## 5. FP8 KV-Cache vs. MLA Compression Benchmark
+## 5. FP8 KV-Cache vs. MLA Compression Benchmark *(implemented)*
 
-- **Where:** [`benchmarks/run_all.py`](benchmarks/run_all.py), [`src/inference_frontier/mla_kv.py`](src/inference_frontier/mla_kv.py) (plus small FP8 KV helper)
-- **Problem:** `nvfp4.py` covers 4-bit formats and `mla_kv.py` covers latent KV compression, but the repo has no apples-to-apples comparison against FP8 (`E4M3` / `E5M2`) KV-cache quantization or stacked MLA + FP8 storage.
-- **Change:** Add a per-head/per-token FP8 KV quant-dequant baseline and benchmark `GQA-FP16`, `GQA-FP8`, `MLA-FP16`, and `MLA-FP8` across 8K–128K context lengths. Report bytes/token/layer, attention output cosine similarity, max logit error, and simulated P/D KV transfer latency.
-- **Done when:** `RESULTS.md` includes a single KV-compression table generated by `benchmarks/run_all.py`.
+- **Where:** [`src/inference_frontier/fp8_kv.py`](src/inference_frontier/fp8_kv.py), [`tests/test_fp8_kv.py`](tests/test_fp8_kv.py), [`docs/research/fp8_kv.md`](docs/research/fp8_kv.md) (`RESULTS.md` §7)
+- **Status:** Implemented. Benchmarks `GQA-FP16`, `GQA-FP8` (`E4M3`/`E5M2`), `MLA-FP16`, and `MLA-FP8` across 8K–128K context with RNE casts, scaling-mode ablations, and `k_r` FP16 protection.
+- **Headline (`RESULTS.md` §7, CPU tensor metrics + analytical bytes/transfer):** `MLA-FP8-E4M3` (`per_token_head`) achieves **`7.01×`** compression (`584.0` vs. `4096.0 B/tok/L`) with cosine sim `0.998305` at 128K (`0.999354` and `max |dLogit| 0.221` at 32K when keeping `k_r` in FP16).
+
+---
+
+## Wave 2 Queue (Composite Modules & Follow-Ups)
+
+Detailed specifications live in [`docs/research/inference_innovations.md`](docs/research/inference_innovations.md).
+
+### Composite Systems Modules (10)
+1. `adaptive_spec_router.py` — Cost-aware adaptive speculative decoding switcher (`spec_compare`, `dflash_online`, `cost_model`, `dflash_spec`, `hw_sim`)
+2. `paged_mla_pd.py` — Stacked MLA + FP8 + paged radix P/D transfer optimizer (`paged_kv`, `kv_transfer`, `kv_lowbit`, `mla_kv`, `cost_model`)
+3. `dynamic_precision_moe.py` — Router-lookahead prefetch + Zipf-LFU + dynamic-precision MoE tiering (`moe_prefetch`, `moe_tiering`, `weight_quant`, `nvfp4`, `traces`)
+4. `pd_autoscaler.py` — Trace-driven SLO-goodput autoscaler & dynamic P:D rebalancer (`slo_scheduler`, `pd_scheduler`, `traces`, `cost_model`, `kv_transfer`)
+5. `cacheblend_slo.py` — CacheBlend HKVD + FP8 KV + queue-aware SLO admission (`kv_blend`, `slo_scheduler`, `kv_transfer`, `kv_lowbit`, `pd_scheduler`)
+6. `pd_precision_asymmetry.py` — Disaggregated prefill/decode precision asymmetry & draft matching (`cost_model`, `hw_sim`, `nvfp4`, `weight_quant`, `dflash_spec`, `spec_compare`)
+7. `entropy_kv_quant.py` — Entropy- & head-importance-guided dynamic KV bitwidth allocator (`kv_lowbit`, `kv_eviction`, `mla_kv`, `nvfp4`)
+8. `sparse_kivi_kv.py` — Joint DSA/NSA sparse token budget + KIVI-2b compression with recall guardrails (`sparse_attn`, `kv_lowbit`, `kv_eviction`, `mla_kv`, `hw_sim`)
+9. `hybrid_cache_budget.py` — Hybrid Gated DeltaNet/SSM + MLA + H2O per-layer cache budget allocator (`hybrid_attn`, `mla_kv`, `kv_eviction`, `kv_lowbit`, `edge_planner`)
+10. `edge_cloud_cascade.py` — Edge-to-cloud cost-optimal cascade & split-SD router (`edge_planner`, `cost_model`, `spec_compare`, `dflash_spec`, `pd_scheduler`)
+
+### Wave-1 Follow-Ups (8)
+11. `trace_importers.py` — Mooncake & Azure LLM public trace format importers with schema normalization
+12. `cost_model_tco.py` — Tensor-parallelism scaling, INT8 compute tier, and amortized self-hosted TCO extension
+13. `wq_vs_nvfp4.py` — Head-to-head synthetic layer comparison of RTN/AWQ/GPTQ/HQQ vs. NVFP4/MXFP4/MixFP4
+14. `hadamard_gptq.py` — Randomized Hadamard rotation preprocessing paired with GPTQ/RTN quantization
+15. `qjl_kv.py` — QJL (Quantized Johnson-Lindenstrauss) 1-bit residual sign-sketch correction for low-bit KV
+16. `mla_blend.py` — CacheBlend HKVD recompute geometry adapted for compressed MLA latent caches
+17. `confident_moe_prefetch.py` — Entropy/confidence-gated MoE router-lookahead prefetch to curb wasted PCIe/NVMe BW
+18. `decode_preemption.py` — Paged-KV decode-pool preemption, swap-out, and recompute policies under memory pressure
+
