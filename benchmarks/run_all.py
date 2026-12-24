@@ -25,21 +25,39 @@ from inference_frontier import (
     simulate_top30_matrix,
 )
 from inference_frontier import (
+    adaptive_spec_router,
+    cacheblend_slo,
+    confident_moe_prefetch,
     cost_model,
+    cost_model_tco,
+    decode_preemption,
     dflash_online,
+    dynamic_precision_moe,
+    edge_cloud_cascade,
     edge_planner,
+    entropy_kv_quant,
     fp8_kv,
+    hadamard_gptq,
     hybrid_attn,
+    hybrid_cache_budget,
     kv_blend,
     kv_lowbit,
     kv_transfer,
+    mla_blend,
     moe_prefetch,
     paged_kv,
+    paged_mla_pd,
+    pd_autoscaler,
+    pd_precision_asymmetry,
+    qjl_kv,
     slo_scheduler,
     sparse_attn,
+    sparse_kivi_kv,
     spec_compare,
+    trace_importers,
     traces,
     weight_quant,
+    wq_vs_nvfp4,
 )
 
 
@@ -206,8 +224,29 @@ Workload: 64 multi-turn agent requests across 8 sessions (16 rps, 1536 base prom
         (20, "Chunked Prefill & SLO Admission (`slo_scheduler.py`)", slo_scheduler.run_benchmark),
         (21, "4/3/2-Bit Weight Quantization (`weight_quant.py`)", weight_quant.run_benchmark),
     ]
+    wave2_benchmarks = [
+        (22, "Cost-Aware Adaptive Speculative Decoding Router (`adaptive_spec_router.py`)", adaptive_spec_router.run_benchmark),
+        (23, "Stacked MLA + FP8 + Paged Radix P/D Optimizer (`paged_mla_pd.py`)", paged_mla_pd.run_benchmark),
+        (24, "Dynamic-Precision MoE Expert Tiering & Lookahead (`dynamic_precision_moe.py`)", dynamic_precision_moe.run_benchmark),
+        (25, "Trace-Driven SLO-Goodput P:D Autoscaler (`pd_autoscaler.py`)", pd_autoscaler.run_benchmark),
+        (26, "CacheBlend HKVD + FP8 KV + SLO Admission (`cacheblend_slo.py`)", cacheblend_slo.run_benchmark),
+        (27, "Disaggregated P/D Precision Asymmetry & Draft Matching (`pd_precision_asymmetry.py`)", pd_precision_asymmetry.run_benchmark),
+        (28, "Entropy- & Head-Importance-Guided KV Quantization (`entropy_kv_quant.py`)", entropy_kv_quant.run_benchmark),
+        (29, "Joint Sparse Attention + KIVI-2b KV Compression (`sparse_kivi_kv.py`)", sparse_kivi_kv.run_benchmark),
+        (30, "Hybrid GDN/SSM + MLA Per-Layer Cache Budget (`hybrid_cache_budget.py`)", hybrid_cache_budget.run_benchmark),
+        (31, "Edge-to-Cloud Cost-Optimal Cascade & Split-SD (`edge_cloud_cascade.py`)", edge_cloud_cascade.run_benchmark),
+        (32, "Mooncake & Azure LLM Trace Importers (`trace_importers.py`)", trace_importers.run_benchmark),
+        (33, "TP Scaling, INT8 Tier & Self-Hosted TCO (`cost_model_tco.py`)", cost_model_tco.run_benchmark),
+        (34, "Weight Quantization vs. Microscaling FP4 (`wq_vs_nvfp4.py`)", wq_vs_nvfp4.run_benchmark),
+        (35, "Randomized Hadamard Rotation + GPTQ/RTN (`hadamard_gptq.py`)", hadamard_gptq.run_benchmark),
+        (36, "QJL 1-Bit Residual Sign-Sketch KV Cache (`qjl_kv.py`)", qjl_kv.run_benchmark),
+        (37, "CacheBlend HKVD for Compressed MLA Latent Caches (`mla_blend.py`)", mla_blend.run_benchmark),
+        (38, "Confidence- & Entropy-Gated MoE Prefetch (`confident_moe_prefetch.py`)", confident_moe_prefetch.run_benchmark),
+        (39, "Paged-KV Decode-Pool Preemption, Swap & Recompute (`decode_preemption.py`)", decode_preemption.run_benchmark),
+    ]
+    all_extra = wave1_benchmarks + wave2_benchmarks
     extra_sections: list[str] = []
-    for num, title, fn in wave1_benchmarks:
+    for num, title, fn in all_extra:
         extra_sections.append(f"\n---\n\n## {num}. {title}\n\n{fn().strip()}\n")
     md = md + "".join(extra_sections)
 
@@ -217,7 +256,8 @@ Workload: 64 multi-turn agent requests across 8 sessions (16 rps, 1536 base prom
     cost_json = cost_model.export_json(repo_root / "docs" / "data" / "cost_model.json")
     cost_data = json.loads(cost_json.read_text(encoding="utf-8"))
     cost_json.write_text(json.dumps(cost_data, separators=(",", ":")) + "\n", encoding="utf-8")
-    print(f"Wrote {out} ({len(md):,} bytes, 21 sections)")
+    total_sections = 6 + len(all_extra)
+    print(f"Wrote {out} ({len(md):,} bytes, {total_sections} sections)")
     print(f"Wrote {cost_json} ({cost_json.stat().st_size:,} bytes)")
 
 
