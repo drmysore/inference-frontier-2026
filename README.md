@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/drmysore/inference-frontier-2026/actions/workflows/ci.yml/badge.svg)](https://github.com/drmysore/inference-frontier-2026/actions/workflows/ci.yml)
 
-CPU-verifiable PyTorch reference implementations, **270 passing CPU unit tests**, reproducible benchmark output (`21` sections in `RESULTS.md`), and a live-verified **Top 30 repository dossier** covering late-2026 LLM inference techniques.
+CPU-verifiable PyTorch reference implementations, **536 passing CPU unit tests**, reproducible benchmark output (`39` sections in `RESULTS.md`), and a live-verified **Top 30 repository dossier** covering late-2026 LLM inference techniques.
 
 Dependencies: `torch>=2.2`, `numpy>=1.26`.
 
@@ -34,17 +34,36 @@ Dependencies: `torch>=2.2`, `numpy>=1.26`.
 | [`sparse_attn.py`](src/inference_frontier/sparse_attn.py) | **Sparse attention NSA / DSA** (CPU recall + HBM BW bound) | Single-needle 2K (`B=32`): DSA-indexer `0.9990` cos sim (`1.00` hit) vs Sliding+Sink `0.1314` (`0.00`); DSv3.2 128K NSA cuts KV read `13.47×` *(BW analytical)* |
 | [`slo_scheduler.py`](src/inference_frontier/slo_scheduler.py) | **Chunked prefill & SLO admission control** (Sarathi + shedding) | Overload (`15.93 req/s`, Q3-32B H200): SLO Admit + Chunked `B=512` delivers `13.69` goodput req/s (`93.3%`, `0.203 GPU-hr/10k`) vs FCFS `0.11` (`0.8%`, `26.221 GPU-hr/10k`) *(analytical)* |
 | [`weight_quant.py`](src/inference_frontier/weight_quant.py) | **4/3/2-bit weight quantization** (`RTN`, `AWQ`, `GPTQ`, `HQQ`) | Synthetic `(512,512)` W4 `g=64`: `GPTQ` `24.61 dB` output SQNR vs `HQQ` `18.77 dB`, `AWQ` `18.67 dB`, `RTN` `18.19 dB`; isotropic underdetermined: `GPTQ` drops to `13.25 dB` *(CPU synthetic)* |
+| [`adaptive_spec_router.py`](src/inference_frontier/adaptive_spec_router.py) | **Cost-aware adaptive specdec router** (Wave 2, §22) | Mixed diurnal+drift: `$0.2505` vs best static `$0.3491` (`1.030x` oracle) *(analytical)* |
+| [`paged_mla_pd.py`](src/inference_frontier/paged_mla_pd.py) | **Stacked MLA + FP8 + paged radix P/D** (Wave 2, §23) | `MLA-FP8`: `15.75x` compression; TTFT p99 `32.09` vs `40.98 ms` (`GQA-FP16`) *(analytical)* |
+| [`dynamic_precision_moe.py`](src/inference_frontier/dynamic_precision_moe.py) | **Dynamic-precision MoE tiering + lookahead** (Wave 2, §24) | `wide_la_gated` `2.58x` tok/s, SQNR FAIL (`11.75 dB`, `hqq_w2_g64` `7.46 dB`); `uniform_nvfp4_lfu` hits `2.09x` & `20.74 dB` *(analytical + CPU synthetic)* |
+| [`pd_autoscaler.py`](src/inference_frontier/pd_autoscaler.py) | **Trace-driven SLO-goodput P:D autoscaler** (Wave 2, §25) | Elastic MPC `[2,8]`: `+86.3%` (`516.6` vs `277.2` good req/$ best static); MPC `5s` cold vs naive `FAIL` *(analytical)* |
+| [`cacheblend_slo.py`](src/inference_frontier/cacheblend_slo.py) | **CacheBlend HKVD + FP8 KV + SLO admission** (Wave 2, §26) | `MLA-FP8 (8x)` `adaptive_rq_shed`: goodput `82.0%`, TTFT p99 `542.5 ms` *(analytical)* |
+| [`pd_precision_asymmetry.py`](src/inference_frontier/pd_precision_asymmetry.py) | **P/D precision asymmetry & draft matching** (Wave 2, §27) | Pareto (`tpot_ms`): `mi355x:mxfp4-P` `7.64 ms`, `$0.4606` *(analytical)* |
+| [`entropy_kv_quant.py`](src/inference_frontier/entropy_kv_quant.py) | **Entropy-guided dynamic KV bitwidth** (Wave 2, §28) | `4.03x` at `3.969` bpe, needle cos `0.99944` (`2 fp8, 6 kivi2`) *(CPU synthetic)* |
+| [`sparse_kivi_kv.py`](src/inference_frontier/sparse_kivi_kv.py) | **Joint DSA/NSA sparse + KIVI-2b KV** (Wave 2, §29) | Adaptive guardrail lifts `dense_32fact` recall `0.04 → 0.41` *(CPU synthetic + BW analytical)* |
+| [`hybrid_cache_budget.py`](src/inference_frontier/hybrid_cache_budget.py) | **Hybrid GDN/SSM + MLA cache budget** (Wave 2, §30) | `water_filling`: `100.0%` recall vs `37.5%` `hybrid_uniform` *(CPU synthetic + scaling analytical)* |
+| [`edge_cloud_cascade.py`](src/inference_frontier/edge_cloud_cascade.py) | **Edge-to-cloud cascade & split-SD router** (Wave 2, §31) | `unified`: `$0.1644/1M`, `73.0%` cloud save, `0.0%` leak *(analytical)* |
+| [`trace_importers.py`](src/inference_frontier/trace_importers.py) | **Mooncake & Azure LLM trace importers** (Wave 2, §32) | Mooncake-schema `toolagent` block-prefix hit `39.7%` *(synthetic schema-faithful, analytical)* |
+| [`cost_model_tco.py`](src/inference_frontier/cost_model_tco.py) | **TP scaling, INT8 tier & self-hosted TCO** (Wave 2, §33) | GB200 `TP=8` `nvlink5` `5.34x`; self-hosted break-even util `37.9%` *(analytical)* |
+| [`wq_vs_nvfp4.py`](src/inference_frontier/wq_vs_nvfp4.py) | **Weight quant vs. microscaling FP4** (Wave 2, §34) | Student-t: `GPTQ (g=64)` `24.61 dB` vs `NVFP4 (b=16)` `20.76 dB` *(CPU synthetic)* |
+| [`hadamard_gptq.py`](src/inference_frontier/hadamard_gptq.py) | **Randomized Hadamard + GPTQ/RTN** (Wave 2, §35) | `GPTQ` W4 `g=128`: `22.66 → 26.62 dB` (`+3.96` dB) after rotation *(CPU synthetic)* |
+| [`qjl_kv.py`](src/inference_frontier/qjl_kv.py) | **QJL 1-bit residual sign-sketch KV** (Wave 2, §36) | `TQ-MSE 2b` Top-1% bias `-0.9259 → +0.0515` w/ `QJL-1b` *(CPU synthetic)* |
+| [`mla_blend.py`](src/inference_frontier/mla_blend.py) | **CacheBlend HKVD for MLA latents** (Wave 2, §37) | `HKVD-Latent (15%)` rel L2 `0.01022` vs naive `0.06925` *(CPU synthetic + TTFT analytical)* |
+| [`confident_moe_prefetch.py`](src/inference_frontier/confident_moe_prefetch.py) | **Confidence/entropy-gated MoE prefetch** (Wave 2, §38) | `conf_gate` (`p_hit=0.95`): `10.60 tok/s`, `1.17x` vs LRU *(analytical)* |
+| [`decode_preemption.py`](src/inference_frontier/decode_preemption.py) | **Paged-KV preemption, swap & recompute** (Wave 2, §39) | Equal-cap swap OH: `MLA-b16` `29.3` vs `208.4 ms` `GQA-b16` *(analytical)* |
 
 ## Docs & Dossier
 
-- [`RESULTS.md`](RESULTS.md) — Measured CPU & analytical benchmark tables (`Python 3.12.16`, `PyTorch 2.16.0+cpu`, 1 thread, 21 sections).
-- [`PROPOSALS.md`](PROPOSALS.md) — Engineering proposals (#2–#5 implemented, #1 pending GPU) and Wave-2 composite roadmap.
+- [`RESULTS.md`](RESULTS.md) — Measured CPU & analytical benchmark tables (`Python 3.12.16`, `PyTorch 2.16.0+cpu`, 1 thread, 39 sections).
+- [`PROPOSALS.md`](PROPOSALS.md) — Engineering proposals (#2–#5 and all 18 Wave-2 modules implemented, #1 pending GPU).
 - [`docs/TOP_30_INFERENCE_REPOS_2026.md`](docs/TOP_30_INFERENCE_REPOS_2026.md) — **Top 30 post-mid-2026 AI inference GitHub repositories** with live GitHub API star counts and summaries.
 - [`docs/COST_EFFECTIVE_INFERENCE_2026.md`](docs/COST_EFFECTIVE_INFERENCE_2026.md) — Comprehensive survey of cost-effective inference techniques in late 2026.
 - [`docs/LOCAL_FORKS_TECHNIQUES.md`](docs/LOCAL_FORKS_TECHNIQUES.md) — Technique inventory across 48 local inference/systems repositories.
 - [`docs/FREE_COMPUTE_PLAYBOOK.md`](docs/FREE_COMPUTE_PLAYBOOK.md) — Guide to free/low-cost GPU & TPU validation tiers.
 - [`docs/research/inference_innovations.md`](docs/research/inference_innovations.md) — 10 Wave-2 composite innovation designs and prioritized execution matrix.
-- Per-module research notes: [`fp8_kv`](docs/research/fp8_kv.md) · [`paged_kv`](docs/research/paged_kv.md) · [`traces`](docs/research/traces.md) · [`dflash_online`](docs/research/dflash_online.md) · [`cost_model`](docs/research/cost_model.md) · [`kv_lowbit`](docs/research/kv_lowbit.md) · [`spec_compare`](docs/research/spec_compare.md) · [`moe_prefetch`](docs/research/moe_prefetch.md) · [`kv_blend`](docs/research/kv_blend.md) · [`kv_transfer`](docs/research/kv_transfer.md) · [`edge_planner`](docs/research/edge_planner.md) · [`hybrid_attn`](docs/research/hybrid_attn.md) · [`sparse_attn`](docs/research/sparse_attn.md) · [`slo_scheduler`](docs/research/slo_scheduler.md) · [`weight_quant`](docs/research/weight_quant.md).
+- Per-module research notes (Wave 1): [`fp8_kv`](docs/research/fp8_kv.md) · [`paged_kv`](docs/research/paged_kv.md) · [`traces`](docs/research/traces.md) · [`dflash_online`](docs/research/dflash_online.md) · [`cost_model`](docs/research/cost_model.md) · [`kv_lowbit`](docs/research/kv_lowbit.md) · [`spec_compare`](docs/research/spec_compare.md) · [`moe_prefetch`](docs/research/moe_prefetch.md) · [`kv_blend`](docs/research/kv_blend.md) · [`kv_transfer`](docs/research/kv_transfer.md) · [`edge_planner`](docs/research/edge_planner.md) · [`hybrid_attn`](docs/research/hybrid_attn.md) · [`sparse_attn`](docs/research/sparse_attn.md) · [`slo_scheduler`](docs/research/slo_scheduler.md) · [`weight_quant`](docs/research/weight_quant.md).
+- Per-module research notes (Wave 2): [`adaptive_spec_router`](docs/research/adaptive_spec_router.md) · [`paged_mla_pd`](docs/research/paged_mla_pd.md) · [`dynamic_precision_moe`](docs/research/dynamic_precision_moe.md) · [`pd_autoscaler`](docs/research/pd_autoscaler.md) · [`cacheblend_slo`](docs/research/cacheblend_slo.md) · [`pd_precision_asymmetry`](docs/research/pd_precision_asymmetry.md) · [`entropy_kv_quant`](docs/research/entropy_kv_quant.md) · [`sparse_kivi_kv`](docs/research/sparse_kivi_kv.md) · [`hybrid_cache_budget`](docs/research/hybrid_cache_budget.md) · [`edge_cloud_cascade`](docs/research/edge_cloud_cascade.md) · [`trace_importers`](docs/research/trace_importers.md) · [`cost_model_tco`](docs/research/cost_model_tco.md) · [`wq_vs_nvfp4`](docs/research/wq_vs_nvfp4.md) · [`hadamard_gptq`](docs/research/hadamard_gptq.md) · [`qjl_kv`](docs/research/qjl_kv.md) · [`mla_blend`](docs/research/mla_blend.md) · [`confident_moe_prefetch`](docs/research/confident_moe_prefetch.md) · [`decode_preemption`](docs/research/decode_preemption.md).
 - Exported data: [`docs/data/cost_model.json`](docs/data/cost_model.json) (4,320-row minified grid).
 
 ## Quickstart
